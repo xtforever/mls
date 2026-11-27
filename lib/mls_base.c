@@ -33,6 +33,97 @@ void (*mls_on_free) (int) = 0;
 /* prototypes */
 static int get_free_hdl (void);
 
+#ifdef MLS_DEBUG
+/* Allocation counters. They are intentionally plain size_t updated through
+   __atomic builtins: m_alloc/m_free may run concurrently and a debug build
+   must not add a global lock to every array operation. */
+static struct mls_stats_st mstats;
+
+static void stats_peak (size_t *peak, size_t value)
+{
+	size_t old = __atomic_load_n (peak, __ATOMIC_RELAXED);
+
+	while (value > old &&
+	       !__atomic_compare_exchange_n (peak, &old, value, 0,
+					     __ATOMIC_RELAXED,
+					     __ATOMIC_RELAXED)) {
+	}
+}
+
+static void stats_alloc (size_t bytes, int owns)
+{
+	size_t live;
+
+	__atomic_add_fetch (&mstats.alloc_count, 1, __ATOMIC_RELAXED);
+	live = __atomic_add_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
+	stats_peak (&mstats.peak_handles, live);
+	if (owns && bytes) {
+		__atomic_add_fetch (&mstats.alloc_bytes, bytes, __ATOMIC_RELAXED);
+		live = __atomic_add_fetch (&mstats.live_bytes, bytes,
+					   __ATOMIC_RELAXED);
+		stats_peak (&mstats.peak_bytes, live);
+	}
+}
+
+static void stats_free (size_t bytes, int owns)
+{
+	__atomic_add_fetch (&mstats.free_count, 1, __ATOMIC_RELAXED);
+	__atomic_sub_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
+	if (owns && bytes) {
+		__atomic_add_fetch (&mstats.free_bytes, bytes, __ATOMIC_RELAXED);
+		__atomic_sub_fetch (&mstats.live_bytes, bytes, __ATOMIC_RELAXED);
+	}
+}
+
+static void stats_realloc (size_t old_bytes, size_t new_bytes)
+{
+	__atomic_add_fetch (&mstats.realloc_count, 1, __ATOMIC_RELAXED);
+	if (new_bytes > old_bytes) {
+		size_t live = __atomic_add_fetch (&mstats.live_bytes,
+						  new_bytes - old_bytes,
+						  __ATOMIC_RELAXED);
+		stats_peak (&mstats.peak_bytes, live);
+	} else if (new_bytes < old_bytes) {
+		__atomic_sub_fetch (&mstats.live_bytes, old_bytes - new_bytes,
+				    __ATOMIC_RELAXED);
+	}
+}
+
+/* Release accounting for handles freed by m_base_destruct(), which bypasses
+   m_free() and therefore must not increment free_count. */
+static void stats_forget (size_t bytes, int owns)
+{
+	__atomic_sub_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
+	if (owns && bytes)
+		__atomic_sub_fetch (&mstats.live_bytes, bytes, __ATOMIC_RELAXED);
+}
+
+/* The master list and its slot 0 free list are internal bookkeeping; their
+   reallocations must not pollute the application-facing realloc counter. */
+static int stats_internal (lst_t lp)
+{
+	if (lp == &ML)
+		return 1;
+	return ML.data && ML.l > 0 && lp == lst (&ML, 0);
+}
+
+static void stats_reset (void)
+{
+	size_t live_handles =
+		__atomic_load_n (&mstats.live_handles, __ATOMIC_RELAXED);
+	size_t live_bytes =
+		__atomic_load_n (&mstats.live_bytes, __ATOMIC_RELAXED);
+
+	__atomic_store_n (&mstats.alloc_count, 0, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.free_count, 0, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.realloc_count, 0, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.alloc_bytes, 0, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.free_bytes, 0, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.peak_handles, live_handles, __ATOMIC_RELAXED);
+	__atomic_store_n (&mstats.peak_bytes, live_bytes, __ATOMIC_RELAXED);
+}
+#endif
+
 static void init_handle_lock (lst_t lp)
 {
 #if MLS_THREAD_SAFE
@@ -172,6 +263,10 @@ static int lst_resize_safe (lst_t lp, size_t new_size)
 	if (newSize > oldSize)
 		memset (lp->data + oldSize, 0, newSize - oldSize);
 	lp->max = new_size;
+#ifdef MLS_DEBUG
+	if (!stats_internal (lp))
+		stats_realloc (oldSize, newSize);
+#endif
 	return 0;
 }
 /* Like lst_new but returns -1 on error instead of calling ERR. */
@@ -599,6 +694,9 @@ int new_list (const char *buf, size_t len, size_t max, size_t w, int hdl)
 	lp->l = len;
 	lp->free_hdl = hdl;
 	lp->uaf_protection = UAF_PROTECTION;
+#ifdef MLS_DEBUG
+	stats_alloc (max * w, !(hdl & MFREE_NOALLOC));
+#endif
 	TRACE (1, "Created: %d  %s", h, (hdl & MFREE_NOALLOC) ? "" : "+BUF");
 	int ret = (h) | (((int)(lp->uaf_protection) << 24));
 	MLS_MASTER_UNLOCK ();
@@ -724,7 +822,11 @@ retry:
 		lp = lock_handle (m, 1);
 	}
 
-simple_free:
+simple_free: {
+#ifdef MLS_DEBUG
+	int owns = !(freehdl & MFREE_NOALLOC);
+	size_t freed_bytes = owns ? lp->max * lp->w : 0;
+#endif
 	if (!(freehdl & MFREE_NOALLOC)) {
 		if (lp->data && lp->max > 0) {
 			memset (lp->data, 0, lp->max * lp->w);
@@ -734,6 +836,10 @@ simple_free:
 	lp->data = 0;
 	lp->free_hdl = 255;
 	unlock_handle (lp);
+#ifdef MLS_DEBUG
+	stats_free (freed_bytes, owns);
+#endif
+}
 	MLS_MASTER_LOCK ();
 	lst_put ((lst_t)ML.data, &realh);
 	UAF_PROTECTION = (UAF_PROTECTION + 1) & 0x7f;
@@ -1003,6 +1109,77 @@ void m_resize (int m, size_t new_size)
 }
 
 /**
+ * Copies a snapshot of the allocation counters into @p out.
+ * Counters are maintained only in debug builds (-DMLS_DEBUG); in a release
+ * build the structure is zero-filled.
+ *
+ * @param out Destination structure. NULL is ignored.
+ */
+void m_stats (struct mls_stats_st *out)
+{
+	if (!out)
+		return;
+#ifdef MLS_DEBUG
+	out->alloc_count =
+		__atomic_load_n (&mstats.alloc_count, __ATOMIC_RELAXED);
+	out->free_count =
+		__atomic_load_n (&mstats.free_count, __ATOMIC_RELAXED);
+	out->realloc_count =
+		__atomic_load_n (&mstats.realloc_count, __ATOMIC_RELAXED);
+	out->alloc_bytes =
+		__atomic_load_n (&mstats.alloc_bytes, __ATOMIC_RELAXED);
+	out->free_bytes =
+		__atomic_load_n (&mstats.free_bytes, __ATOMIC_RELAXED);
+	out->live_handles =
+		__atomic_load_n (&mstats.live_handles, __ATOMIC_RELAXED);
+	out->peak_handles =
+		__atomic_load_n (&mstats.peak_handles, __ATOMIC_RELAXED);
+	out->live_bytes =
+		__atomic_load_n (&mstats.live_bytes, __ATOMIC_RELAXED);
+	out->peak_bytes =
+		__atomic_load_n (&mstats.peak_bytes, __ATOMIC_RELAXED);
+#else
+	memset (out, 0, sizeof (*out));
+#endif
+}
+/**
+ * Resets the cumulative allocation counters. Live handle/byte counters keep
+ * their current values; peak values restart at the current live values.
+ * No-op in release builds.
+ */
+void m_stats_reset (void)
+{
+#ifdef MLS_DEBUG
+	stats_reset ();
+#endif
+}
+/**
+ * Prints the allocation counters to @p fp. In a release build this only
+ * reports that instrumentation is disabled.
+ *
+ * @param fp Output stream (stderr if NULL).
+ */
+void m_stats_print (FILE *fp)
+{
+	if (!fp)
+		fp = stderr;
+#ifdef MLS_DEBUG
+	struct mls_stats_st s;
+
+	m_stats (&s);
+	fprintf (fp,
+		 "[mls stats] alloc=%zu free=%zu realloc=%zu "
+		 "live_handles=%zu peak_handles=%zu\n"
+		 "            bytes: alloc=%zu free=%zu live=%zu peak=%zu\n",
+		 s.alloc_count, s.free_count, s.realloc_count, s.live_handles,
+		 s.peak_handles, s.alloc_bytes, s.free_bytes, s.live_bytes,
+		 s.peak_bytes);
+#else
+	fprintf (fp, "[mls stats] not instrumented (build with -DMLS_DEBUG)\n");
+#endif
+}
+
+/**
  * Initializes the core MLS system: master handle list + free list only.
  * Ext state (const-string map, free-handler table) is set up separately by
  * mls_ext (see m_init()).
@@ -1017,6 +1194,9 @@ int m_base_init ()
 		return 0;
 	}
 
+#ifdef MLS_DEBUG
+	stats_reset ();
+#endif
 	srand ((unsigned int)time (NULL));
 	UAF_PROTECTION = rand () & 0x7f;
 
@@ -1043,6 +1223,11 @@ void m_base_destruct ()
 		ERR ("Not Init.");
 	idx = -1;
 	while (lst_next (&ML, &idx, &d)) {
+#ifdef MLS_DEBUG
+		if (idx > 0 && d && d->data && d->free_hdl != 255)
+			stats_forget (d->max * d->w,
+				      !(d->free_hdl & MFREE_NOALLOC));
+#endif
 		if (d && d->data && !(d->free_hdl & MFREE_NOALLOC)) {
 			TRACE (1, "%d Free", idx);
 			free (d->data);

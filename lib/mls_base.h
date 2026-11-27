@@ -99,6 +99,27 @@ enum mls_error {
 	MLS_EOVERFLOW,
 };
 
+/* Allocation counters for observing an application in debug builds.
+   The library updates them only when compiled with -DMLS_DEBUG; in a
+   release build every field stays zero and the query functions are cheap
+   no-ops. Counters are cumulative since m_init() or the last
+   m_stats_reset(); live_* and peak_* describe the current state. */
+struct mls_stats_st {
+	size_t alloc_count;   /* successful handle allocations */
+	size_t free_count;    /* handles released by m_free() */
+	size_t realloc_count; /* successful buffer reallocations */
+	size_t alloc_bytes;   /* total bytes allocated for owned buffers */
+	size_t free_bytes;    /* total bytes released by m_free() */
+	size_t live_handles;  /* handles currently alive */
+	size_t peak_handles;  /* high-water mark of live_handles */
+	size_t live_bytes;    /* owned bytes currently alive */
+	size_t peak_bytes;    /* high-water mark of live_bytes */
+};
+
+void m_stats (struct mls_stats_st *out);
+void m_stats_reset (void);
+void m_stats_print (FILE *fp);
+
 extern MLS_THREAD_LOCAL int mls_errno;
 extern MLS_THREAD_LOCAL const char *mls_errfunc;
 extern MLS_THREAD_LOCAL const char *mls_errfile;

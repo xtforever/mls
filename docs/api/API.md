@@ -616,6 +616,50 @@ Resizes the allocated capacity of a handle's list.
 
 ---
 
+### `m_stats`
+
+**Signature:**
+```c
+void m_stats(struct mls_stats_st *out)
+```
+
+Copies a snapshot of the allocation counters into @p out.
+Counters are maintained only in debug builds (-DMLS_DEBUG); in a release
+build the structure is zero-filled.
+
+**Parameters:**
+- out Destination structure. NULL is ignored.
+
+---
+
+### `m_stats_reset`
+
+**Signature:**
+```c
+void m_stats_reset(void)
+```
+
+Resets the cumulative allocation counters. Live handle/byte counters keep
+their current values; peak values restart at the current live values.
+No-op in release builds.
+
+---
+
+### `m_stats_print`
+
+**Signature:**
+```c
+void m_stats_print(FILE *fp)
+```
+
+Prints the allocation counters to @p fp. In a release build this only
+reports that instrumentation is disabled.
+
+**Parameters:**
+- fp Output stream (stderr if NULL).
+
+---
+
 ### `m_base_init`
 
 **Signature:**

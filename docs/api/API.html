@@ -261,6 +261,23 @@
 <p>Resizes the allocated capacity of a handle's list.</p>
 <div class="params"><strong>Parameters:</strong><ul><li><code>m The handle.</code></li><li><code>new_size The new maximum number of elements.</code></li></ul></div>
 </section><hr>
+<section id="m_stats">
+<h3>m_stats</h3>
+<pre><code>void m_stats(struct mls_stats_st *out)</code></pre>
+<p>Copies a snapshot of the allocation counters into @p out.<br>Counters are maintained only in debug builds (-DMLS_DEBUG); in a release<br>build the structure is zero-filled.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>out Destination structure. NULL is ignored.</code></li></ul></div>
+</section><hr>
+<section id="m_stats_reset">
+<h3>m_stats_reset</h3>
+<pre><code>void m_stats_reset(void)</code></pre>
+<p>Resets the cumulative allocation counters. Live handle/byte counters keep<br>their current values; peak values restart at the current live values.<br>No-op in release builds.</p>
+</section><hr>
+<section id="m_stats_print">
+<h3>m_stats_print</h3>
+<pre><code>void m_stats_print(FILE *fp)</code></pre>
+<p>Prints the allocation counters to @p fp. In a release build this only<br>reports that instrumentation is disabled.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>fp Output stream (stderr if NULL).</code></li></ul></div>
+</section><hr>
 <section id="m_base_init">
 <h3>m_base_init</h3>
 <pre><code>int m_base_init()</code></pre>

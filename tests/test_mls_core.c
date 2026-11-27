@@ -286,6 +286,42 @@ TEST test_variables (void)
 	PASS ();
 }
 
+#ifdef MLS_DEBUG
+TEST test_stats (void)
+{
+	struct mls_stats_st before, after;
+	int h;
+
+	m_stats (&before);
+	h = m_alloc (1, sizeof (int), MFREE);
+	m_stats (&after);
+	ASSERT_EQ (before.alloc_count + 1, after.alloc_count);
+	ASSERT_EQ (before.live_handles + 1, after.live_handles);
+	ASSERT (after.peak_handles >= after.live_handles);
+
+	m_stats (&before);
+	m_new (h, 4096);
+	m_stats (&after);
+	ASSERT (after.realloc_count > before.realloc_count);
+	ASSERT (after.live_bytes > before.live_bytes);
+
+	m_stats (&before);
+	m_free (h);
+	m_stats (&after);
+	ASSERT_EQ (before.free_count + 1, after.free_count);
+	ASSERT_EQ (before.live_handles - 1, after.live_handles);
+
+	m_stats_reset ();
+	m_stats (&after);
+	ASSERT_EQ (0, after.alloc_count);
+	ASSERT_EQ (0, after.free_count);
+	ASSERT_EQ (0, after.realloc_count);
+	ASSERT_EQ (after.live_handles, after.peak_handles);
+	ASSERT_EQ (after.live_bytes, after.peak_bytes);
+	PASS ();
+}
+#endif
+
 /* Suite definitions */
 GREATEST_SUITE (mls_core_suite)
 {
@@ -297,6 +333,9 @@ GREATEST_SUITE (mls_core_suite)
 	RUN_TEST (test_m_clear);
 	RUN_TEST (test_m_del_remove);
 	RUN_TEST (test_m_dub);
+#ifdef MLS_DEBUG
+	RUN_TEST (test_stats);
+#endif
 #if MLS_THREAD_SAFE
 	RUN_TEST (test_m_put_threaded);
 	RUN_TEST (test_m_alloc_free_threaded);
