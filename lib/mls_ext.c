@@ -1430,6 +1430,9 @@ void m_debug_print (FILE *fp)
 		return;
 	}
 	fprintf (fp, "[mls] slots=%zu\n", (size_t)ML.l);
+#ifdef MLS_DEBUG
+	m_stats_print (fp);
+#endif
 	fprintf (fp, "%-6s  %-10s  %-5s %-8s %-8s %s\n", "Idx", "Handle",
 		 "Type", "Len", "Cap", "Data");
 	for (int idx = 0; idx < ML.l; idx++) {
