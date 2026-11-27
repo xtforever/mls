@@ -32,6 +32,7 @@ struct imdb_hit {
 	uint16_t nmatch; /* Anzahl gematchter Query-Tokens (Tiebreak) */
 	uint8_t yhit;	 /* 1 = Record-Jahr passt zu year_hint */
 	uint8_t thit;	 /* 1 = Record-Typ passt zu want_series */
+	uint8_t exact;	 /* 1 = Titelreihenfolge entspricht der Query */
 };
 
 /* Bonus fuer einen Jahres-Treffer bei der Kandidatenauswahl: gross genug,
@@ -55,6 +56,9 @@ int imdb_search (const struct imdb_db *db, const char *query, int year_hint,
 
 /* 1, wenn Token stoppend ist (df > N/20) oder unbekannt. */
 int imdb_is_stop (const struct imdb_db *db, const char *tok);
+
+/* 1, wenn tok im Token-Dictionary steht. */
+int imdb_has_token (const struct imdb_db *db, const char *tok);
 
 /* Read-only Zugriffe. Bei rec ausserhalb [0,N): "" / 0 / "tt0000000" / OTHER.
  */
