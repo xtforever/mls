@@ -109,7 +109,10 @@ Block-Scoped Auto-Free: `tmls h = m_alloc(...)` gibt am Blockende frei
 initialisieren.**
 
 Statistiken: `m_count_allocated()`, `m_total_bytes()`, `m_peak_handles()`,
-`m_debug_print(fp)`.
+`m_debug_print(fp)`. Debug-Builds (`-DMLS_DEBUG`) führen zusätzlich
+`m_stats()`-Zähler für alloc/free/realloc sowie Live-/Peak-Handles und
+-bytes; `m_stats_reset()` setzt die Summen zurück, `m_stats_print(fp)`
+gibt sie aus.
 
 ---
 

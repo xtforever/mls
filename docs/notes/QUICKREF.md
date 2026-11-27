@@ -112,10 +112,21 @@ const char *mls_errmsg(int code);
 ### Statistics / Introspection
 
 ```c
-size_t m_count_allocated(void);   // active handles
-size_t m_total_bytes(void);       // total allocated memory
+size_t m_count_allocated(void);   // active handles (scans handle table)
+size_t m_total_bytes(void);       // total allocated memory (scans handle table)
 size_t m_peak_handles(void);      // peak slot count
-void   m_debug_print(FILE *fp);   // dump all handles
+void   m_debug_print(FILE *fp);   // dump stats + all handles
+
+// Debug-build counters (-DMLS_DEBUG); zero in release builds.
+struct mls_stats_st {
+    size_t alloc_count, free_count, realloc_count;
+    size_t alloc_bytes, free_bytes;
+    size_t live_handles, peak_handles;
+    size_t live_bytes, peak_bytes;
+};
+void m_stats(struct mls_stats_st *out);  // O(1) snapshot
+void m_stats_reset(void);                // reset totals, restart peaks at live
+void m_stats_print(FILE *fp);            // one-line summary
 ```
 
 ## String Handling (`m_tool.h` + `m_extra.h`)
