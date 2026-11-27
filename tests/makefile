@@ -1,6 +1,6 @@
 include ../rules.mk
 
-TARGETS=test_mls_core test_autofree test_ssplit test_nested_lists test_circular_marker test_slice test_table test_memory_advanced test_http test_http_improved test_http_hostile http_server http_client test_hdf hdf_http_server test_flask test_flask_advanced test_extra test_m_var test_sql memcached_server test_string_robustness test_splice test_m_subproc test_read_fields test_implode
+TARGETS=test_mls_core test_autofree test_ssplit test_nested_lists test_circular_marker test_slice test_table test_memory_advanced test_http test_http_improved test_http_hostile http_server http_client test_hdf hdf_http_server test_flask test_flask_advanced test_extra test_m_var test_sql memcached_server test_string_robustness test_splice test_m_subproc test_read_fields test_implode test_stats_bench
 ifeq ($(thread_safe),1)
 TARGETS+=test_thread_safe_fuzzy
 TARGETS+=test_thread_safety
@@ -53,6 +53,9 @@ test_implode.exe${OBJ}: test_implode.o${OBJ} $(DEPS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test_autofree.exe${OBJ}: test_autofree.o${OBJ} $(DEPS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test_stats_bench.exe${OBJ}: test_stats_bench.o${OBJ} $(DEPS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 error-handler: error-handler.c mls_base.c mls_base.h mls_ext.c mls_ext.h m_tool.c m_tool.h list.h list.c table.h table.c
