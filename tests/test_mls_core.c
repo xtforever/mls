@@ -298,18 +298,24 @@ TEST test_stats (void)
 	ASSERT_EQ (before.alloc_count + 1, after.alloc_count);
 	ASSERT_EQ (before.live_handles + 1, after.live_handles);
 	ASSERT (after.peak_handles >= after.live_handles);
+	ASSERT_EQ (m_count_allocated (), after.live_handles);
+	ASSERT_EQ (m_total_bytes (), after.live_bytes);
 
 	m_stats (&before);
 	m_new (h, 4096);
 	m_stats (&after);
 	ASSERT (after.realloc_count > before.realloc_count);
 	ASSERT (after.live_bytes > before.live_bytes);
+	ASSERT_EQ (m_count_allocated (), after.live_handles);
+	ASSERT_EQ (m_total_bytes (), after.live_bytes);
 
 	m_stats (&before);
 	m_free (h);
 	m_stats (&after);
 	ASSERT_EQ (before.free_count + 1, after.free_count);
 	ASSERT_EQ (before.live_handles - 1, after.live_handles);
+	ASSERT_EQ (m_count_allocated (), after.live_handles);
+	ASSERT_EQ (m_total_bytes (), after.live_bytes);
 
 	m_stats_reset ();
 	m_stats (&after);
@@ -318,6 +324,8 @@ TEST test_stats (void)
 	ASSERT_EQ (0, after.realloc_count);
 	ASSERT_EQ (after.live_handles, after.peak_handles);
 	ASSERT_EQ (after.live_bytes, after.peak_bytes);
+	ASSERT_EQ (m_count_allocated (), after.live_handles);
+	ASSERT_EQ (m_total_bytes (), after.live_bytes);
 	PASS ();
 }
 #endif
