@@ -51,6 +51,12 @@ struct lst_owner_st {
 	int allocated;
 	const char *fn, *fun;
 	int ln;
+	/* Lifecycle is tracked separately from the creation line so a debug
+	 * wrapper called with a negative line number (unknown location) can
+	 * never turn a valid ln into a negative "freed" marker. */
+	int freed;
+	int free_ln;
+	const char *free_fn, *free_fun;
 };
 typedef struct lst_owner_st lst_owner;
 
@@ -81,7 +87,7 @@ static void _mlsdb_caller (const char *me, int ln, const char *fn,
 			   const void *data)
 {
 	debi.me = me;
-	debi.ln = ln;
+	debi.ln = (ln >= 0) ? ln : 0; /* never record an unknown/negative line */
 	debi.fn = fn;
 	debi.fun = fun;
 	debi.args = args;
@@ -143,9 +149,14 @@ static int _mlsdb_check_handle ()
 		return -1;
 	}
 
-	if (o->ln < 0) {
-		perr ("  Status:    Previously removed by %s() at %s:%d",
-		      o->fun, o->fn, -o->ln);
+	if (o->freed) {
+		if (o->free_ln > 0)
+			perr ("  Status:    Previously removed by %s() at "
+			      "%s:%d",
+			      o->free_fun ? o->free_fun : "?",
+			      o->free_fn ? o->free_fn : "?", o->free_ln);
+		else
+			perr ("  Status:    Previously removed");
 		return -1;
 	}
 
@@ -325,6 +336,40 @@ int conststr_lookup_c (const char *s, int copy_string)
  */
 int conststr_lookup (int s) { return conststr_lookup_c (m_str (s), 1); }
 /**
+ * Non-inserting lookup of a constant string.
+ *
+ * Unlike conststr_lookup_c() this never adds a new entry.  It exists for the
+ * historic conststr_find_c() API used by XTCW.
+ *
+ * @param s The C-style string.
+ * @return The handle of the registered string, or 0 if it is not present.
+ */
+int conststr_find_c (const char *s)
+{
+	if (!s || !*s)
+		return CS_ZERO;
+	CS_MAP_LOCK ();
+	int p = m_bsearch (s, CS_MAP, mscmpc);
+	int ret = p < 0 ? 0 : INT (CS_MAP, p);
+	CS_MAP_UNLOCK ();
+	return ret;
+}
+/**
+ * Reports the size of the constant string table at TRACE level 4.
+ */
+void conststr_stats (void)
+{
+	int len, *d, p;
+	int cnt = (int)m_len (CS_MAP);
+	TRACE (4, "Count: %d", cnt);
+	len = cnt * (int)(sizeof (int) + sizeof (struct ls_st));
+	m_foreach (CS_MAP, p, d)
+	{
+		len += (int)m_len (*d);
+	}
+	TRACE (4, "Memory: %d", len);
+}
+/**
  * Formatted creation of a constant string.
  *
  * @param format Format string.
@@ -426,7 +471,10 @@ void m_destruct ()
 	MLS_MASTER_LOCK ();
 	if (!ML.data)
 		ERR ("Not Init.");
-	((lst_t)lst (&ML, REAL_HDL (CS_MAP)))->free_hdl = 0;
+	if (CS_MAP)
+		((lst_t)lst (&ML, REAL_HDL (CS_MAP)))->free_hdl = 0;
+	CS_MAP = 0;
+	CS_ZERO = 0;
 	MLS_MASTER_UNLOCK ();
 	m_base_destruct ();
 }
@@ -1429,6 +1477,41 @@ void m_debug_print (FILE *fp)
 	}
 	MLS_MASTER_UNLOCK ();
 }
+
+/**
+ * Returns the stored creation line of a handle.
+ *
+ * @param m The handle.
+ * @return The line number (never negative), or -1 if unknown/not tracked.
+ */
+int m_debug_owner_line (int m)
+{
+	if (!DEB || !m)
+		return -1;
+	int h = REAL_HDL (m);
+	if (h <= 0 || (size_t)h >= m_len (DEB))
+		return -1;
+	lst_owner *o = (lst_owner *)mls (DEB, h);
+	return o->allocated == 42 ? o->ln : -1;
+}
+
+/**
+ * Returns the lifecycle flag of a handle.
+ *
+ * @param m The handle.
+ * @return 1 if the handle is marked freed, 0 if it is live/unknown.
+ */
+int m_debug_owner_freed (int m)
+{
+	if (!DEB || !m)
+		return 0;
+	int h = REAL_HDL (m);
+	if (h <= 0 || (size_t)h >= m_len (DEB))
+		return 0;
+	lst_owner *o = (lst_owner *)mls (DEB, h);
+	return o->allocated == 42 && o->freed;
+}
+
 /* Debug implementations */
 #ifdef MLS_DEBUG
 /**
@@ -1448,8 +1531,8 @@ static void debug_on_free (int realhdl)
 	if ((size_t)realhdl >= m_len (DEB))
 		return;
 	lst_owner *o = (lst_owner *)mls (DEB, realhdl);
-	if (o->ln > 0)
-		o->ln = -o->ln;
+	o->freed = 1;
+	o->free_ln = 0;
 }
 
 int _m_init ()
@@ -1474,8 +1557,23 @@ void _m_destruct ()
 	if (!DEB)
 		return;
 
+	/* Interned constant strings are library-owned and deliberately live
+	 * until m_destruct(); do not report them as caller leaks. */
+	if (CS_MAP) {
+		int cp, *cd;
+		m_foreach (CS_MAP, cp, cd)
+		{
+			int ch = REAL_HDL (*cd);
+			if (ch > 0 && (size_t)ch < m_len (DEB)) {
+				lst_owner *co = (lst_owner *)mls (DEB, ch);
+				co->freed = 1;
+				co->free_ln = 0;
+			}
+		}
+	}
+
 	for (i = -1; m_next (DEB, &i, &o);) {
-		if (o->allocated == 42 && o->ln > 0) {
+		if (o->allocated == 42 && !o->freed) {
 			WARN ("[%s:%d] [%s]: %d still allocated", o->fn, o->ln,
 			      o->fun, i);
 		}
@@ -1498,12 +1596,17 @@ static void _debug_create_list (int m_uaf, const char *dfunc, int ln,
 	}
 
 	lst_owner *lo = (lst_owner *)mls (DEB, m);
-	lo->ln = ln;
+	/* An unknown (negative) line must not overwrite a real debug line. */
+	lo->ln = (ln >= 0) ? ln : 0;
 	lo->fn = fn;
 	lo->fun = fun;
 	lo->allocated = 42;
-	TRACE (1, "[%s:%d] [%s] %s(): New: %d (real: %d)", fn, ln, fun, dfunc,
-	       m_uaf, m);
+	lo->freed = 0;
+	lo->free_ln = 0;
+	lo->free_fn = NULL;
+	lo->free_fun = NULL;
+	TRACE (1, "[%s:%d] [%s] %s(): New: %d (real: %d)", fn, lo->ln, fun,
+	       dfunc, m_uaf, m);
 }
 
 /**
@@ -1554,9 +1657,12 @@ int _m_free (int ln, const char *fn, const char *fun, int m)
 	}
 
 	lst_owner *o = (lst_owner *)mls (DEB, h);
-	o->ln = -ln;
-	o->fun = fun;
-	o->fn = fn;
+	/* Keep the creation line intact; lifecycle lives in `freed`.  A
+	 * negative ln means "unknown call site" and must not clobber it. */
+	o->freed = 1;
+	o->free_ln = (ln >= 0) ? ln : 0;
+	o->free_fun = fun;
+	o->free_fn = fn;
 
 	return 0;
 }

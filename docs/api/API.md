@@ -832,6 +832,36 @@ Looks up or creates a constant string from an existing string buffer.
 
 ---
 
+### `conststr_find_c`
+
+**Signature:**
+```c
+int conststr_find_c(const char *s)
+```
+
+Non-inserting lookup of a constant string.
+
+Unlike conststr_lookup_c() this never adds a new entry.  It exists for the
+historic conststr_find_c() API used by XTCW.
+
+**Parameters:**
+- s The C-style string.
+
+**Returns:** The handle of the registered string, or 0 if it is not present.
+
+---
+
+### `conststr_stats`
+
+**Signature:**
+```c
+void conststr_stats(void)
+```
+
+Reports the size of the constant string table at TRACE level 4.
+
+---
+
 ### `cs_printf`
 
 **Signature:**
@@ -1656,6 +1686,38 @@ Useful for debugging leaks and understanding handle state.
 
 **Parameters:**
 - fp The output FILE stream (stderr if NULL).
+
+---
+
+### `m_debug_owner_line`
+
+**Signature:**
+```c
+int m_debug_owner_line(int m)
+```
+
+Returns the stored creation line of a handle.
+
+**Parameters:**
+- m The handle.
+
+**Returns:** The line number (never negative), or -1 if unknown/not tracked.
+
+---
+
+### `m_debug_owner_freed`
+
+**Signature:**
+```c
+int m_debug_owner_freed(int m)
+```
+
+Returns the lifecycle flag of a handle.
+
+**Parameters:**
+- m The handle.
+
+**Returns:** 1 if the handle is marked freed, 0 if it is live/unknown.
 
 ---
 

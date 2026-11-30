@@ -1759,3 +1759,278 @@ void m_free_strings (int list, int CLEAR_ONLY)
 	else
 		m_free (list);
 }
+
+/* ------------------------------------------------------------------------
+ * Historic m_tool helpers.
+ *
+ * These used to live in XTCW's utils/m_tool.c.  They are part of the public
+ * m_tool.h API, so they belong here now that mls is the single source.
+ * ---------------------------------------------------------------------- */
+
+int compare_int (const void *a, const void *b)
+{
+	const int *a0 = a, *b0 = b;
+	return (*a0) - (*b0);
+}
+
+void m_free_ptr (void *d) { m_free (*(int *)d); }
+
+void m_free_user (int m, void (*free_h) (void *), int only_clear)
+{
+	void *d;
+	int p;
+	m_foreach (m, p, d)
+		free_h (d);
+	if (only_clear)
+		m_clear (m);
+	else
+		m_free (m);
+}
+
+void m_clear_user (int m, void (*free_h) (void *))
+{
+	m_free_user (m, free_h, 1);
+}
+
+/* free a list of lists */
+void m_free_list (int m)
+{
+	if (!m)
+		return;
+	if (m_width (m) < sizeof (int)) {
+		ERR ("expected array of handles/int but list %d has width %d", m,
+		     (int)m_width (m));
+	}
+	m_free_user (m, m_free_ptr, 0);
+}
+
+/* clear a list of lists */
+void m_clear_list (int m) { m_free_user (m, m_free_ptr, 1); }
+
+/* free a list of (malloced char*) */
+void m_free_stringlist (int m) { m_free_user (m, free, 0); }
+
+/* clear a list of (malloced char*) */
+void m_clear_stringlist (int m) { m_free_user (m, free, 1); }
+
+void m_concat (int a, int b)
+{
+	if (!a || !b)
+		return;
+	int p;
+	void *d;
+	m_foreach (b, p, d)
+		m_put (a, d);
+}
+
+/* split a string by one character *delm into multiple m-array strings */
+int m_split_list (const char *s, const char *delm)
+{
+	int ls = m_create (2, sizeof (int));
+	int w = 0;
+	int p = 0;
+	int ch;
+
+	do {
+		ch = s[p];
+		if (!w) {
+			w = m_create (10, 1);
+			m_put (ls, &w);
+		}
+
+		if (ch == *delm || ch == 0) {
+			m_putc (w, 0);
+			w = 0;
+		} else {
+			m_putc (w, s[p]);
+		}
+		p++;
+	} while (ch);
+
+	return ls;
+}
+
+/* copy from s to buf[p] until *s == ch */
+int leftstr (int buf, int p, const char *s, int ch)
+{
+	int w;
+	if (buf < 2)
+		buf = m_create (10, 1);
+	m_setlen (buf, (size_t)p);
+
+	if (s)
+		while ((w = *s++)) {
+			if (w == ch || w == 0)
+				break;
+			m_putc (buf, w);
+		}
+	m_putc (buf, 0);
+	return buf;
+}
+
+/* insert key into the sorted array m unless it already exists */
+int lookup_int (int m, int key)
+{
+	void *obj = calloc (1, m_width (m));
+	memcpy (obj, &key, sizeof (key));
+	int p = m_binsert (m, obj, cmp_int, 0);
+	free (obj);
+	if (p < 0) {
+		return (-p) - 1;
+	}
+	TRACE (1, "ADD pos:%d key:%d", p, key);
+	return p;
+}
+
+int s_warn (int m)
+{
+	if (m) {
+		if (m_width (m) != 1)
+			WARN ("mstring %d to width: %d bytes", m,
+			      (int)m_width (m));
+		if (m_len (m) && CHAR (m, m_len (m) - 1) != 0)
+			WARN ("mstring %d not zero terminated", m);
+	}
+	return 0;
+}
+
+void m_map (int m, int (*fn) (int m, int p, void *ctx), void *ctx)
+{
+	if (m == 0 || fn == 0)
+		return;
+	int n = (int)m_len (m);
+	for (int i = 0; i < n; i++)
+		fn (m, i, ctx);
+}
+
+int m_str_va_app (int m, va_list ap)
+{
+	char *name;
+	while ((name = va_arg (ap, char *)) != NULL) {
+		name = strdup (name);
+		m_put (m, &name);
+	}
+	return m;
+}
+
+int m_str_app (int m, ...)
+{
+	va_list ap;
+	if (!m)
+		m = m_create (3, sizeof (char *));
+	va_start (ap, m);
+	m_str_va_app (m, ap);
+	va_end (ap);
+	return m;
+}
+
+/* treat shorter strings as being lower than longer strings */
+int cmp_mstr_fast (const void *a, const void *b)
+{
+	int k1 = *(const int *)a;
+	int k2 = *(const int *)b;
+	TRACE (1, "cmp %s %s", CHARP (k1), CHARP (k2));
+	if (m_len (k1) < m_len (k2))
+		return -1;
+	if (m_len (k1) > m_len (k2))
+		return 1;
+	return m_cmp (k1, k2);
+}
+
+int cmp_mstr_cstr_fast (const void *key, const void *b)
+{
+	const char *const *s = key;
+	int mstr = *(const int *)b;
+	return -s_strcmp_c (mstr, *s);
+}
+
+int s_regex (int res, char *regex, int buf)
+{
+	m_regex (res, regex, m_str (buf));
+	return (int)m_len (res);
+}
+
+/*
+ * glob_match - Shell-style pattern matching, like !fnmatch(pat, str, 0).
+ * Ripped from the Linux kernel 6.8 source /lib/glob.c (dual MIT/GPL).
+ *
+ * Pattern metacharacters: ?, *, [ and \.  Unlike the shell, / and a leading
+ * . are not treated specially.  An opening bracket without a matching close
+ * is matched literally.  Character classes are complemented by a leading !.
+ */
+bool glob_match (char const *pat, char const *str, const char **a,
+		 const char **b)
+{
+	char const *back_pat = NULL, *back_str;
+	if (a)
+		*a = NULL;
+
+	for (;;) {
+		unsigned char c = *str++;
+		unsigned char d = *pat++;
+
+		switch (d) {
+		case '(': /* start expression */
+			if (a)
+				*a = --str;
+			break;
+		case ')': /* stop expr */
+			if (b)
+				*b = --str;
+			break;
+		case '?': /* Wildcard: anything but nul */
+			if (c == '\0')
+				return false;
+			break;
+		case '*':                  /* Any-length wildcard */
+			if (*pat == '\0') /* Optimize trailing * case */
+				return true;
+			back_pat = pat;
+			back_str = --str; /* Allow zero-length match */
+			break;
+		case '[': { /* Character class */
+			bool match = false, inverted = (*pat == '!');
+			char const *class = pat + inverted;
+			unsigned char a0 = *class++;
+
+			do {
+				unsigned char b0 = a0;
+
+				if (a0 == '\0') /* Malformed */
+					goto literal;
+
+				if (class[0] == '-' && class[1] != ']') {
+					b0 = class[1];
+
+					if (b0 == '\0')
+						goto literal;
+
+					class += 2;
+				}
+				match |= (a0 <= c && c <= b0);
+			} while ((a0 = *class++) != ']');
+
+			if (match == inverted)
+				goto backtrack;
+			pat = class;
+		} break;
+		case '\\':
+			d = *pat++;
+			/* fallthrough */
+		default: /* Literal character */
+		literal:
+			if (c == d) {
+				if (d == '\0')
+					return true;
+				break;
+			}
+		backtrack:
+			if (c == '\0' || !back_pat)
+				return false; /* No point continuing */
+			/* Try again from last *, one character later in str. */
+			pat = back_pat;
+			str = ++back_str;
+			break;
+		}
+	}
+}

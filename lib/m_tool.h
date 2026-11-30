@@ -126,6 +126,7 @@ bool glob_match (char const *pat, char const *str, const char **a,
 void conststr_stats (void);
 void conststr_init (void);
 void conststr_free (void);
+int conststr_find_c (const char *s);
 int conststr_lookup_c (const char *s, int copy_string);
 int conststr_lookup (int s);
 

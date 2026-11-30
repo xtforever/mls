@@ -1,12 +1,12 @@
 include ../rules.mk
 
-TARGETS=test_mls_core test_autofree test_ssplit test_nested_lists test_circular_marker test_slice test_table test_memory_advanced test_http test_http_improved test_http_hostile test_http_multipart http_server http_client test_hdf hdf_http_server test_flask test_flask_advanced test_extra test_m_var test_sql memcached_server test_string_robustness test_splice test_m_subproc test_read_fields test_implode test_arena test_carray test_darray test_strbuf test_htable test_hashmap test_token test_bptree test_pager test_m_strpool test_m_forth test_m_isam test_m_dbwords test_m_fproto test_m_engine test_m_fapi test_m_ftransport test_m_fserver test_m_fclient test_stats_bench
+TARGETS=test_mls_core test_autofree test_ssplit test_nested_lists test_circular_marker test_slice test_table test_memory_advanced test_http test_http_improved test_http_hostile test_http_multipart http_server http_client test_hdf hdf_http_server test_flask test_flask_advanced test_extra test_m_var test_sql memcached_server test_string_robustness test_splice test_m_subproc test_read_fields test_implode test_arena test_carray test_darray test_strbuf test_htable test_hashmap test_token test_bptree test_pager test_m_strpool test_m_forth test_m_isam test_m_dbwords test_m_fproto test_m_engine test_m_fapi test_m_ftransport test_m_fserver test_m_fclient test_stats_bench test_legacy_compat test_debug_negative_ln
 ifeq ($(thread_safe),1)
 TARGETS+=test_thread_safe_fuzzy
 TARGETS+=test_thread_safety
 TARGETS+=test_tsan_races
 endif
-DEPS=../lib/mls_base.o${OBJ} ../lib/mls_ext.o${OBJ} ../lib/m_tool.o${OBJ} ../lib/m_var.o${OBJ} ../lib/m_sql.o${OBJ} ../lib/list.o${OBJ} ../lib/table.o${OBJ} ../lib/m_http.o${OBJ} ../lib/m_hdf.o${OBJ} ../lib/m_http_server.o${OBJ} ../lib/m_flask.o${OBJ} ../lib/m_extra.o${OBJ}
+DEPS=../lib/mls_base.o${OBJ} ../lib/mls_ext.o${OBJ} ../lib/m_tool.o${OBJ} ../lib/m_var.o${OBJ} ../lib/m_legacy.o${OBJ} ../lib/m_sql.o${OBJ} ../lib/list.o${OBJ} ../lib/table.o${OBJ} ../lib/m_http.o${OBJ} ../lib/m_hdf.o${OBJ} ../lib/m_http_server.o${OBJ} ../lib/m_flask.o${OBJ} ../lib/m_extra.o${OBJ}
 
 EXE_TARGETS := $(patsubst %,%.exe${OBJ},$(TARGETS))
 
@@ -113,6 +113,12 @@ test_extra.exe${OBJ}: test_extra.o${OBJ} $(DEPS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test_m_var.exe${OBJ}: test_m_var.o${OBJ} $(DEPS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test_legacy_compat.exe${OBJ}: test_legacy_compat.o${OBJ} $(DEPS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+test_debug_negative_ln.exe${OBJ}: test_debug_negative_ln.o${OBJ} $(DEPS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 test_sql.exe${OBJ}: test_sql.o${OBJ} $(DEPS)

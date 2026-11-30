@@ -59,6 +59,15 @@ size_t m_total_bytes (void);
 size_t m_peak_handles (void);
 void m_debug_print (FILE *fp);
 
+/* Debug introspection (returns -1/0 in non-debug builds).
+ *
+ * m_debug_owner_line() returns the stored creation line of a handle; it is
+ * never negative.  m_debug_owner_freed() reports the lifecycle flag.  These
+ * exist so tests can verify that a negative line number passed to a debug
+ * wrapper does not clobber the recorded debug information. */
+int m_debug_owner_line (int m);
+int m_debug_owner_freed (int m);
+
 size_t m_bufsize (int m);
 int m_read (int h, size_t p, void **data, size_t n);
 int m_read_safe (int h, size_t p, void **data, size_t n);

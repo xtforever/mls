@@ -347,6 +347,18 @@
 <div class="params"><strong>Parameters:</strong><ul><li><code>s Handle of the source string buffer.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the constant string.</code></p>
 </section><hr>
+<section id="conststr_find_c">
+<h3>conststr_find_c</h3>
+<pre><code>int conststr_find_c(const char *s)</code></pre>
+<p>Non-inserting lookup of a constant string.<br><br>Unlike conststr_lookup_c() this never adds a new entry.  It exists for the<br>historic conststr_find_c() API used by XTCW.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>s The C-style string.</code></li></ul></div>
+<p class="returns">Returns: <code>The handle of the registered string, or 0 if it is not present.</code></p>
+</section><hr>
+<section id="conststr_stats">
+<h3>conststr_stats</h3>
+<pre><code>void conststr_stats(void)</code></pre>
+<p>Reports the size of the constant string table at TRACE level 4.</p>
+</section><hr>
 <section id="cs_printf">
 <h3>cs_printf</h3>
 <pre><code>int cs_printf(const char *format, ...)</code></pre>
@@ -661,6 +673,20 @@
 <pre><code>void m_debug_print(FILE *fp)</code></pre>
 <p>Prints a tabular dump of all active handles to the given stream.<br>Useful for debugging leaks and understanding handle state.</p>
 <div class="params"><strong>Parameters:</strong><ul><li><code>fp The output FILE stream (stderr if NULL).</code></li></ul></div>
+</section><hr>
+<section id="m_debug_owner_line">
+<h3>m_debug_owner_line</h3>
+<pre><code>int m_debug_owner_line(int m)</code></pre>
+<p>Returns the stored creation line of a handle.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle.</code></li></ul></div>
+<p class="returns">Returns: <code>The line number (never negative), or -1 if unknown/not tracked.</code></p>
+</section><hr>
+<section id="m_debug_owner_freed">
+<h3>m_debug_owner_freed</h3>
+<pre><code>int m_debug_owner_freed(int m)</code></pre>
+<p>Returns the lifecycle flag of a handle.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle.</code></li></ul></div>
+<p class="returns">Returns: <code>1 if the handle is marked freed, 0 if it is live/unknown.</code></p>
 </section><hr>
 <section id="debug_on_free">
 <h3>debug_on_free</h3>

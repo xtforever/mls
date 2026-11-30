@@ -23,6 +23,7 @@ set(MLS_EXT_SOURCES
     lib/mls_ext.c
     lib/m_tool.c
     lib/m_var.c
+    lib/m_legacy.c
     lib/m_sql.c
     lib/list.c
     lib/table.c
@@ -39,6 +40,7 @@ set(MLS_PUBLIC_HEADERS
     lib/mls_ext.h
     lib/m_tool.h
     lib/m_var.h
+    lib/m_legacy.h
     lib/m_sql.h
     lib/list.h
     lib/table.h
