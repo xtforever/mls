@@ -87,7 +87,8 @@ static void _mlsdb_caller (const char *me, int ln, const char *fn,
 			   const void *data)
 {
 	debi.me = me;
-	debi.ln = (ln >= 0) ? ln : 0; /* never record an unknown/negative line */
+	debi.ln =
+		(ln >= 0) ? ln : 0; /* never record an unknown/negative line */
 	debi.fn = fn;
 	debi.fun = fun;
 	debi.args = args;
@@ -363,10 +364,7 @@ void conststr_stats (void)
 	int cnt = (int)m_len (CS_MAP);
 	TRACE (4, "Count: %d", cnt);
 	len = cnt * (int)(sizeof (int) + sizeof (struct ls_st));
-	m_foreach (CS_MAP, p, d)
-	{
-		len += (int)m_len (*d);
-	}
+	m_foreach (CS_MAP, p, d) { len += (int)m_len (*d); }
 	TRACE (4, "Memory: %d", len);
 }
 /**
@@ -1393,7 +1391,7 @@ int m_bsearch_int (int buf, int key)
 size_t m_count_allocated (void)
 {
 	size_t count = 0;
-	MLS_MASTER_LOCK ();
+	MLS_MASTER_RLOCK ();
 	if (!ML.data) {
 		MLS_MASTER_UNLOCK ();
 		return 0;
@@ -1416,7 +1414,7 @@ size_t m_count_allocated (void)
 size_t m_total_bytes (void)
 {
 	size_t total = 0;
-	MLS_MASTER_LOCK ();
+	MLS_MASTER_RLOCK ();
 	if (!ML.data) {
 		MLS_MASTER_UNLOCK ();
 		return 0;
@@ -1438,7 +1436,7 @@ size_t m_total_bytes (void)
  */
 size_t m_peak_handles (void)
 {
-	MLS_MASTER_LOCK ();
+	MLS_MASTER_RLOCK ();
 	size_t slots = (size_t)ML.l;
 	MLS_MASTER_UNLOCK ();
 	return slots;
@@ -1453,7 +1451,7 @@ void m_debug_print (FILE *fp)
 {
 	if (!fp)
 		fp = stderr;
-	MLS_MASTER_LOCK ();
+	MLS_MASTER_RLOCK ();
 	if (!ML.data) {
 		fprintf (fp, "[mls] not initialized\n");
 		MLS_MASTER_UNLOCK ();

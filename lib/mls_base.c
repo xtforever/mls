@@ -21,23 +21,57 @@ int error_occurred = 0;
 static int UAF_PROTECTION = 0;
 struct ls_st ML = {0}; // stack allocated vars
 #if MLS_THREAD_SAFE
-pthread_mutex_t ml_lock;
+pthread_rwlock_t ml_lock;
 pthread_mutex_t cs_map_lock = PTHREAD_MUTEX_INITIALIZER;
 static MLS_THREAD_LOCAL int freeing_handle = 0;
 static pthread_once_t ml_lock_once = PTHREAD_ONCE_INIT;
+static int ml_lock_inited = 0;
 
-/* ml_lock must be recursive: mls re-enters itself (m_alloc -> m_len(FH),
-   m_free -> mls(FH), in-place slice, ...). One thread may hold the single
-   global lock across such nested calls; other threads still block. */
+/* ml_lock is a recursive reader/writer lock: read operations (lock_handle
+   with write=0) run concurrently, writes are exclusive. mls re-enters itself
+   (m_alloc -> m_len(FH), m_free -> mls(FH), ...), so each thread tracks its
+   nesting stack and only the outermost acquisition touches the rwlock.
+   A read->write upgrade is not supported (would deadlock); it is a
+   programmer error and reported by ERR(). */
+#define MLS_LOCK_MAX_DEPTH 16
+static MLS_THREAD_LOCAL unsigned char ml_lock_stack[MLS_LOCK_MAX_DEPTH];
+static MLS_THREAD_LOCAL int ml_lock_depth = 0;
+
 static void ml_lock_do_init (void)
 {
-	pthread_mutexattr_t attr;
-	pthread_mutexattr_init (&attr);
-	pthread_mutexattr_settype (&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init (&ml_lock, &attr);
-	pthread_mutexattr_destroy (&attr);
+	pthread_rwlock_init (&ml_lock, NULL);
+	__atomic_store_n (&ml_lock_inited, 1, __ATOMIC_RELEASE);
 }
 void ml_lock_init (void) { pthread_once (&ml_lock_once, ml_lock_do_init); }
+
+void mls_master_lock (int write)
+{
+	if (!__atomic_load_n (&ml_lock_inited, __ATOMIC_ACQUIRE))
+		ml_lock_init ();
+	int depth = ml_lock_depth;
+	if (depth >= MLS_LOCK_MAX_DEPTH)
+		ERR ("master lock nesting too deep");
+	if (depth == 0) {
+		if (write)
+			pthread_rwlock_wrlock (&ml_lock);
+		else
+			pthread_rwlock_rdlock (&ml_lock);
+	} else if (write && ml_lock_stack[0] != 2) {
+		ERR ("master lock read->write upgrade");
+	}
+	ml_lock_stack[depth] = write ? 2 : 1;
+	ml_lock_depth = depth + 1;
+}
+void mls_master_unlock (void)
+{
+	int depth = ml_lock_depth;
+	if (depth <= 0)
+		ERR ("master lock underflow");
+	depth--;
+	ml_lock_depth = depth;
+	if (depth == 0)
+		pthread_rwlock_unlock (&ml_lock);
+}
 #else
 static int freeing_handle = 0;
 #endif
@@ -57,10 +91,9 @@ static void stats_peak (size_t *peak, size_t value)
 {
 	size_t old = __atomic_load_n (peak, __ATOMIC_RELAXED);
 
-	while (value > old &&
-	       !__atomic_compare_exchange_n (peak, &old, value, 0,
-					     __ATOMIC_RELAXED,
-					     __ATOMIC_RELAXED)) {
+	while (value > old && !__atomic_compare_exchange_n (peak, &old, value,
+							    0, __ATOMIC_RELAXED,
+							    __ATOMIC_RELAXED)) {
 	}
 }
 
@@ -72,7 +105,8 @@ static void stats_alloc (size_t bytes, int owns)
 	live = __atomic_add_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
 	stats_peak (&mstats.peak_handles, live);
 	if (owns && bytes) {
-		__atomic_add_fetch (&mstats.alloc_bytes, bytes, __ATOMIC_RELAXED);
+		__atomic_add_fetch (&mstats.alloc_bytes, bytes,
+				    __ATOMIC_RELAXED);
 		live = __atomic_add_fetch (&mstats.live_bytes, bytes,
 					   __ATOMIC_RELAXED);
 		stats_peak (&mstats.peak_bytes, live);
@@ -84,8 +118,10 @@ static void stats_free (size_t bytes, int owns)
 	__atomic_add_fetch (&mstats.free_count, 1, __ATOMIC_RELAXED);
 	__atomic_sub_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
 	if (owns && bytes) {
-		__atomic_add_fetch (&mstats.free_bytes, bytes, __ATOMIC_RELAXED);
-		__atomic_sub_fetch (&mstats.live_bytes, bytes, __ATOMIC_RELAXED);
+		__atomic_add_fetch (&mstats.free_bytes, bytes,
+				    __ATOMIC_RELAXED);
+		__atomic_sub_fetch (&mstats.live_bytes, bytes,
+				    __ATOMIC_RELAXED);
 	}
 }
 
@@ -109,7 +145,8 @@ static void stats_forget (size_t bytes, int owns)
 {
 	__atomic_sub_fetch (&mstats.live_handles, 1, __ATOMIC_RELAXED);
 	if (owns && bytes)
-		__atomic_sub_fetch (&mstats.live_bytes, bytes, __ATOMIC_RELAXED);
+		__atomic_sub_fetch (&mstats.live_bytes, bytes,
+				    __ATOMIC_RELAXED);
 }
 
 /* The master list and its slot 0 free list are internal bookkeeping; their
@@ -165,7 +202,7 @@ static lst_t lock_handle_core (int m, int write, int die)
 	int idx = REAL_HDL (m);
 	int uaf = REAL_UAF (m);
 
-	MLS_MASTER_LOCK ();
+	MLS_MASTER_ACQUIRE (write);
 	if (idx < 0 || idx >= ML.l) {
 		MLS_MASTER_UNLOCK ();
 		if (die)
@@ -185,8 +222,7 @@ static lst_t lock_handle_core (int m, int write, int die)
 		return NULL;
 	}
 
-	(void)write;
-	/* data + free_hdl are checked under ml_lock (exclusive), so they
+	/* data + free_hdl are checked under ml_lock, so they
 	   cannot change concurrently. Returning lp with ml_lock still held
 	   stops ML.data from being realloc'd (moved) under the caller. */
 	if (lp->data == NULL ||
@@ -509,20 +545,22 @@ void *lst_peek (lst_t l, size_t i)
 		ERR ("index out of bound max=%zu index=%zu", l->max, i);
 	return lst (l, i);
 }
-/* Like lst_del but reports a bounds error instead of dying. */
-int lst_del_safe (lst_t l, size_t p)
+/* Like lst_remove but reports a bounds error instead of dying. */
+int lst_remove_safe (lst_t lp, size_t p, size_t n)
 {
-	if (p >= l->l) {
+	if (p > lp->l || n > lp->l - p) {
 		mls_errno = MLS_EBOUNDS;
 		return -1;
 	}
-	size_t w = l->w;
-	size_t n = l->l - p - 1;
-	if (n > 0)
-		memmove (lst (l, p), lst (l, p + 1), n * w);
-	l->l--;
+	size_t w = lp->w;
+	size_t move_n = lp->l - (p + n);
+	if (move_n > 0)
+		memmove (lst (lp, p), lst (lp, p + n), move_n * w);
+	lp->l -= n;
 	return 0;
 }
+/* Like lst_del but reports a bounds error instead of dying. */
+int lst_del_safe (lst_t l, size_t p) { return lst_remove_safe (l, p, 1); }
 /**
  * Deletes an element at the specified index from a list.
  *
@@ -531,7 +569,7 @@ int lst_del_safe (lst_t l, size_t p)
  */
 void lst_del (lst_t l, size_t p)
 {
-	if (lst_del_safe (l, p) != 0)
+	if (lst_remove_safe (l, p, 1) != 0)
 		_mls_die (__LINE__, __FILE__, __FUNCTION__);
 }
 /**
@@ -543,13 +581,8 @@ void lst_del (lst_t l, size_t p)
  */
 void lst_remove (lst_t lp, size_t p, size_t n)
 {
-	if (p + n > lp->l)
+	if (lst_remove_safe (lp, p, n) != 0)
 		ERR ("Wrong Arg p=%zu n=%zu", p, n);
-	size_t w = lp->w;
-	size_t move_n = lp->l - (p + n);
-	if (move_n > 0)
-		memmove (lst (lp, p), lst (lp, p + n), move_n * w);
-	lp->l -= n;
 }
 /**
  * Inserts n empty elements at the specified index in a list.
@@ -657,6 +690,9 @@ void mls_unlock_handle (lst_t lp) { unlock_handle (lp); }
 int new_list (const char *buf, size_t len, size_t max, size_t w, int hdl)
 {
 	MLS_MASTER_LOCK ();
+	int hcode = hdl & MFREE_MASK;
+	if (hcode && (size_t)hcode >= m_len (FH))
+		ERR ("no such handler: %d", hdl);
 	int h = get_free_hdl ();
 	lst_t lp = (lst_t)lst (&ML, h);
 	lp->w = w;
@@ -703,10 +739,6 @@ int m_alloc_safe (size_t max, size_t w, uint8_t hfree)
 		max = 1;
 	if (w == 0)
 		w = 1;
-	int hdl = hfree & MFREE_MASK;
-	if (hdl && (size_t)hdl >= m_len (FH))
-		ERR ("no such handler: %d", hfree);
-
 	char *data = "";
 	if (!(hfree & MFREE_NOALLOC)) {
 		size_t alloc_size = max * w;
@@ -770,51 +802,51 @@ retry:
 	if (hdl == 0)
 		goto simple_free;
 
-	/* special free handler */
-	unlock_handle (lp);
+	/* special free handler: handler lookup is a nested read under the
+	   held write lock; only the callback itself runs unlocked. */
 	if (hdl >= m_len (FH)) {
+		unlock_handle (lp);
 		ERR ("no such handler: %d, List:%d", hdl, realh);
 	}
 	free_fn_t xfree = *(free_fn_t *)mls (FH, hdl);
-	lp = lock_handle (m, 1);
 	if (lp->free_hdl != freehdl) {
 		unlock_handle (lp);
 		goto retry;
 	}
 	lp->free_hdl = 255; /* Mark handle as being freed */
-	unlock_handle (lp);
 	if (xfree) {
+		unlock_handle (lp);
 		int prev_freeing_handle = freeing_handle;
 		freeing_handle = m;
 		xfree (m);
 		lp = lock_handle (m, 1);
 		freeing_handle = prev_freeing_handle;
-	} else {
-		lp = lock_handle (m, 1);
 	}
 
-simple_free: {
+simple_free : {
 #ifdef MLS_DEBUG
 	int owns = !(freehdl & MFREE_NOALLOC);
 	size_t freed_bytes = owns ? lp->max * lp->w : 0;
 #endif
 	if (!(freehdl & MFREE_NOALLOC)) {
 		if (lp->data && lp->max > 0) {
+#ifdef MLS_DEBUG
 			memset (lp->data, 0, lp->max * lp->w);
+#endif
 		}
 		free (lp->data);
 	}
 	lp->data = 0;
 	lp->free_hdl = 255;
+	/* Push slot + bump UAF while the write lock is still held;
+	   mls_on_free runs after unlock. */
+	lst_put ((lst_t)ML.data, &realh);
+	UAF_PROTECTION = (UAF_PROTECTION + 1) & 0x7f;
 	unlock_handle (lp);
 #ifdef MLS_DEBUG
 	stats_free (freed_bytes, owns);
 #endif
 }
-	MLS_MASTER_LOCK ();
-	lst_put ((lst_t)ML.data, &realh);
-	UAF_PROTECTION = (UAF_PROTECTION + 1) & 0x7f;
-	MLS_MASTER_UNLOCK ();
 	if (mls_on_free)
 		mls_on_free (realh);
 	TRACE (1, "freed: %d, Hdl: %d", realh, m);
@@ -1159,6 +1191,9 @@ void m_stats_print (FILE *fp)
  */
 int m_base_init ()
 {
+#if MLS_THREAD_SAFE
+	ml_lock_init ();
+#endif
 	MLS_MASTER_LOCK ();
 	if (ML.data) {
 		MLS_MASTER_UNLOCK ();

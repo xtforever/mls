@@ -10,24 +10,27 @@
 #if MLS_THREAD_SAFE
 #include <pthread.h>
 
-/* One global recursive mutex, held for the whole duration of every handle
-   operation. There are no per-handle locks anymore; see
+/* One global recursive reader/writer lock, held for the whole duration of
+   every handle operation. There are no per-handle locks anymore; see
    docs/guide/thread-safety.md. ml_lock_init() is idempotent (pthread_once)
-   and is called before every acquisition so an early lock is still safe. */
+   and is called once from m_base_init(); mls_master_lock() keeps an atomic
+   fallback for calls before init. */
 void ml_lock_init (void);
+void mls_master_lock (int write);
+void mls_master_unlock (void);
 
-extern pthread_mutex_t ml_lock;
+extern pthread_rwlock_t ml_lock;
 extern pthread_mutex_t cs_map_lock;
-#define MLS_MASTER_LOCK()                                                      \
-	do {                                                                   \
-		ml_lock_init ();                                               \
-		pthread_mutex_lock (&ml_lock);                                 \
-	} while (0)
-#define MLS_MASTER_UNLOCK() pthread_mutex_unlock (&ml_lock)
+#define MLS_MASTER_ACQUIRE(write) mls_master_lock (write)
+#define MLS_MASTER_LOCK() MLS_MASTER_ACQUIRE (1)
+#define MLS_MASTER_RLOCK() MLS_MASTER_ACQUIRE (0)
+#define MLS_MASTER_UNLOCK() mls_master_unlock ()
 #define CS_MAP_LOCK() pthread_mutex_lock (&cs_map_lock)
 #define CS_MAP_UNLOCK() pthread_mutex_unlock (&cs_map_lock)
 #else
+#define MLS_MASTER_ACQUIRE(write) ((void)0)
 #define MLS_MASTER_LOCK() ((void)0)
+#define MLS_MASTER_RLOCK() ((void)0)
 #define MLS_MASTER_UNLOCK() ((void)0)
 #define CS_MAP_LOCK() ((void)0)
 #define CS_MAP_UNLOCK() ((void)0)
@@ -78,6 +81,7 @@ int lst_new_safe (lst_t lp, size_t n);
 int lst_write_safe (lst_t lp, size_t p, const void *data, size_t n);
 int lst_read_safe (lst_t l, size_t p, void **data, size_t n);
 int lst_del_safe (lst_t l, size_t p);
+int lst_remove_safe (lst_t lp, size_t p, size_t n);
 void *lst_ins_safe (lst_t lp, size_t p, size_t n);
 
 lst_t exported_get_list (int r);
