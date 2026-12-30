@@ -159,8 +159,12 @@ void s_free (int h) { m_free (h); }
  */
 int s_strlen (int m)
 {
-	if (m <= 0)
+	if (m == 0)
 		return 0;
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	int len = m_len (m);
 	while (len > 0 && CHAR (m, len - 1) == 0)
 		len--;
@@ -176,6 +180,12 @@ int s_strlen (int m)
  */
 int s_app1 (int m, char *s)
 {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0)
+		m = s_new ();
 	int p = s_strlen (m);
 	m_write (m, p, s, strlen (s) + 1);
 	return m;
@@ -196,14 +206,19 @@ static int vas_app (int m, va_list ap)
 /**
  * Appends one or more C-style strings to a string buffer.
  *
- * @param m The handle of the string buffer. If <= 0, a new one is allocated.
+ * @param m The handle of the string buffer. If 0, a new one is allocated; <0 is
+ * an error.
  * @param ... Variable list of C-style strings, terminated by NULL.
  * @return The handle of the string buffer.
  */
 int s_app (int m, ...)
 {
 	va_list ap;
-	if (m <= 0)
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0)
 		m = s_new ();
 	va_start (ap, m);
 	vas_app (m, ap);
@@ -214,7 +229,8 @@ int s_app (int m, ...)
 /**
  * Formatted append to a string buffer using a va_list.
  *
- * @param m The handle of the string buffer. If <= 0, a new one is allocated.
+ * @param m The handle of the string buffer. If 0, a new one is allocated; <0 is
+ * an error.
  * @param p The position to start writing. If < 0 or > length, it appends.
  * @param format The format string.
  * @param ap The va_list of arguments.
@@ -230,7 +246,11 @@ int vas_printf (int m, int p, const char *format, va_list ap)
 	len++;
 
 	// create a buffer
-	if (m <= 0) {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0) {
 		m = m_alloc (len, 1, MFREE);
 		p = 0;
 	} else { // re-use buffer and resize
@@ -285,8 +305,12 @@ int s_dup (const char *s)
  */
 int s_clone (int h)
 {
-	if (h <= 0)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
 		return 0;
+	}
+	if (h == 0)
+		return s_new ();
 	int ret = m_dub (h);
 	if (m_len (ret) == 0 || CHAR (ret, m_len (ret) - 1) != 0)
 		m_putc (ret, 0);
@@ -310,8 +334,14 @@ int s_mdup (int h) { return s_clone (h); }
  */
 int s_resize (int h, int len)
 {
-	if (h == 0 || len < 0)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (len < 0)
 		return h;
+	if (h == 0)
+		h = s_new ();
 	m_setlen (h, len + 1);
 	CHAR (h, len) = 0;
 	return h;
@@ -333,9 +363,18 @@ void s_clear (int h) { m_clear (h); }
  */
 int s_has_prefix (int h, const char *prefix)
 {
-	if (h == 0 || prefix == NULL)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
 		return 0;
+	}
+	if (prefix == NULL)
+		return 0;
+
 	int pre_len = strlen (prefix);
+	if (pre_len == 0)
+		return 1;
+	if (h == 0)
+		return 0;
 	int h_len = s_strlen (h);
 	if (pre_len > h_len)
 		return 0;
@@ -351,9 +390,17 @@ int s_has_prefix (int h, const char *prefix)
  */
 int s_has_suffix (int h, const char *suffix)
 {
-	if (h <= 0 || suffix == NULL)
+	if (suffix == NULL)
 		return 0;
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	int suf_len = strlen (suffix);
+	if (suf_len == 0)
+		return 1;
+	if (h == 0)
+		return 0;
 	int h_len = s_strlen (h);
 	if (suf_len > h_len)
 		return 0;
@@ -444,7 +491,11 @@ int s_ncmp (int a, int b, int n) { return s_subcmp (a, 0, n - 1, b, 0, n - 1); }
  */
 int s_chr (int h, int c, int off)
 {
-	if (h <= 0 || off < 0)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return -1;
+	}
+	if (h == 0 || off < 0)
 		return -1;
 	int len = s_strlen (h);
 	if (off >= len)
@@ -464,6 +515,10 @@ int s_chr (int h, int c, int off)
  */
 int s_rchr (int h, int c)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return -1;
+	}
 	if (h == 0)
 		return -1;
 	const char *s = m_str (h);
@@ -484,7 +539,11 @@ int s_rchr (int h, int c)
  */
 int s_find (int h, const char *sub)
 {
-	if (h <= 0 || sub == NULL || *sub == 0)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return -1;
+	}
+	if (h == 0 || sub == NULL || *sub == 0)
 		return -1;
 	int h_len = s_strlen (h);
 	int sub_len = strlen (sub);
@@ -504,7 +563,11 @@ int s_find (int h, const char *sub)
  */
 int s_spn (int h, const char *accept)
 {
-	if (h <= 0 || accept == NULL)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (h == 0 || accept == NULL)
 		return 0;
 	const char *s = (char *)m_buf (h);
 	int len = s_strlen (h);
@@ -526,7 +589,11 @@ int s_spn (int h, const char *accept)
  */
 int s_cspn (int h, const char *reject)
 {
-	if (h <= 0 || reject == NULL)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (h == 0 || reject == NULL)
 		return 0;
 	const char *s = (char *)m_buf (h);
 	int len = s_strlen (h);
@@ -541,12 +608,17 @@ int s_cspn (int h, const char *reject)
 /**
  * Concatenates a C-style string to a string buffer.
  *
- * @param h The handle of the string buffer. If <= 0, a new one is allocated.
+ * @param h The handle of the string buffer. If 0, a new one is allocated; <0 is
+ * an error.
  * @param src The C-style string to concatenate.
  * @return The handle of the string buffer.
  */
 int s_cat (int h, const char *src)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		h = s_new ();
 	if (src)
@@ -557,12 +629,17 @@ int s_cat (int h, const char *src)
 /**
  * Concatenates the content of a string buffer to a string buffer.
  *
- * @param h The handle of the string buffer. If <= 0, a new one is allocated.
+ * @param h The handle of the string buffer. If 0, a new one is allocated; <0 is
+ * an error.
  * @param src The handle of the string buffer to concatenate.
  * @return The handle of the string buffer.
  */
 int s_mcat (int h, int src)
 {
+	if (h < 0 || src < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		h = s_new ();
 	if (src > 0 && s_strlen (src) > 0)
@@ -573,13 +650,18 @@ int s_mcat (int h, int src)
 /**
  * Concatenates up to n characters of a C-style string to a string buffer.
  *
- * @param h The handle of the string buffer. If <= 0, a new one is allocated.
+ * @param h The handle of the string buffer. If 0, a new one is allocated; <0 is
+ * an error.
  * @param src The C-style string to concatenate.
  * @param n Maximum number of characters to concatenate.
  * @return The handle of the string buffer.
  */
 int s_ncat (int h, const char *src, int n)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		h = s_new ();
 	if (src && n > 0) {
@@ -622,7 +704,11 @@ int s_left (int h, int n) { return s_sub (h, 0, n); }
  */
 int s_right (int h, int n)
 {
-	if (h <= 0 || n <= 0)
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (h == 0 || n <= 0)
 		return s_new ();
 	int h_len = s_strlen (h);
 	if (n >= h_len)
@@ -640,6 +726,10 @@ int s_right (int h, int n)
  */
 int s_replace_c (int h, const char *old, const char *replacement)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0 || old == NULL || *old == 0)
 		return s_clone (h);
 	if (replacement == NULL)
@@ -671,6 +761,10 @@ int s_replace_c (int h, const char *old, const char *replacement)
  */
 int s_trim_c (int h, const char *chars)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		return s_new ();
 	if (is_empty (chars))
@@ -754,6 +848,8 @@ int s_split (int m, const char *s, int c, int remove_wspace)
 	int p = 0, start = 0, end;
 	char *szTemp;
 
+	if (s == NULL)
+		s = "";
 	if (m)
 		m_free_strings (m, 1);
 	else
@@ -802,10 +898,32 @@ int s_split (int m, const char *s, int c, int remove_wspace)
  */
 int s_slice (int dest, int offs, int m, int a, int b)
 {
+	if (dest < 0 || m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0) {
+		if (offs < 0)
+			ERR ("Invalid slice offset: %d", offs);
+		if (offs == 0) {
+			if (dest > 0) {
+				m_clear (dest);
+				return dest;
+			}
+			return s_new ();
+		}
+		int ret = dest > 0 ? dest : s_new ();
+		m_setlen (ret, (size_t)offs);
+		size_t len = m_len (ret);
+		if (len == 0 || ((char *)m_buf (ret))[len - 1] != 0)
+			m_putc (ret, 0);
+		return ret;
+	}
 	int ret = m_slice (dest, offs, m, a, b);
 	if (ret <= 0)
 		ret = s_new ();
-	if (m_len (ret) == 0 || CHAR (ret, m_len (ret) - 1) != 0)
+	size_t len = m_len (ret);
+	if (len == 0 || ((char *)m_buf (ret))[len - 1] != 0)
 		m_putc (ret, 0);
 	return ret;
 }
@@ -820,7 +938,11 @@ int s_slice (int dest, int offs, int m, int a, int b)
  */
 int s_strstr (int m, int offs, int pattern)
 {
-	if (m <= 0 || pattern <= 0)
+	if (m < 0 || pattern < 0) {
+		mls_errno = MLS_EINVAL;
+		return -1;
+	}
+	if (m == 0)
 		return -1;
 	int m_len_val = s_strlen (m);
 	if (offs < 0 || offs >= m_len_val)
@@ -901,13 +1023,12 @@ int s_strncmp (int m, int offs, int pattern, int n)
  */
 int s_subcmp (int s0, int s0a, int s0b, int s1, int s1a, int s1b)
 {
-	if (s0 <= 0 && s1 <= 0)
+	if (s0 < 0 || s1 < 0) {
+		mls_errno = MLS_EINVAL;
 		return 0;
-	if (s0 <= 0)
-		return -1;
-	if (s1 <= 0)
-		return 1;
-
+	}
+	/* 0 is the empty string: len 0 falls out of the index clamping below.
+	 */
 	int len0 = s_strlen (s0);
 	int len1 = s_strlen (s1);
 
@@ -954,7 +1075,11 @@ int s_subcmp (int s0, int s0a, int s0b, int s1, int s1a, int s1b)
  */
 int s_isempty (int m)
 {
-	if (m <= 0 || m_len (m) == 0)
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 1;
+	}
+	if (m == 0 || m_len (m) == 0)
 		return 1;
 	return (CHAR (m, 0) == 0);
 }
@@ -967,6 +1092,12 @@ int s_isempty (int m)
  */
 int s_trim (int m)
 {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0)
+		return s_new ();
 	int p = 0;
 	if (s_isempty (m))
 		return m;
@@ -990,6 +1121,12 @@ int s_trim (int m)
  */
 int s_lower (int m)
 {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0)
+		return s_new ();
 	if (s_isempty (m))
 		return m;
 	int p;
@@ -1006,6 +1143,12 @@ int s_lower (int m)
  */
 int s_upper (int m)
 {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (m == 0)
+		return s_new ();
 	if (s_isempty (m))
 		return m;
 	int p;
@@ -1091,17 +1234,21 @@ int s_implode (int dest, int srcs, int seperator)
  */
 int s_implode_q (int dest, int srcs, int seperator, char quote)
 {
+	if (dest < 0 || srcs < 0 || seperator < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (dest == 0)
 		dest = s_new ();
 	else
 		m_clear (dest);
-	if (srcs <= 0 || m_len (srcs) == 0)
+	if (srcs == 0 || m_len (srcs) == 0)
 		goto leave;
 
 	int p, *d;
 	m_foreach (srcs, p, d)
 	{
-		if (p)
+		if (p && seperator > 0)
 			m_slice (dest, m_len (dest), seperator, 0, -2);
 		if (!quote) {
 			m_slice (dest, m_len (dest), *d, 0, -2);
@@ -1131,14 +1278,18 @@ int s_strdup_c (const char *s) { return s_dup (s); }
 /**
  * Copies a C-style string into an existing string buffer.
  *
- * @param out Handle of the destination string buffer. If <= 0, a new one is
- * allocated.
+ * @param out Handle of the destination string buffer. If 0, a new one is
+ * allocated; <0 is an error.
  * @param s The C-style string.
  * @return The handle of the string buffer.
  */
 int s_strcpy_c (int out, const char *s)
 {
-	if (out <= 0)
+	if (out < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (out == 0)
 		out = s_new ();
 	m_clear (out);
 	s_app1 (out, (char *)s);
@@ -1148,8 +1299,8 @@ int s_strcpy_c (int out, const char *s)
 /**
  * Copies a MLS-style string into an string buffer.
  *
- * @param out Handle of the destination string buffer. If <= 0, a new one is
- * allocated.
+ * @param out Handle of the destination string buffer. If 0, a new one is
+ * allocated; <0 is an error.
  * @param s The MLS-style string.
  * @return The handle of the string buffer.
  */
@@ -1421,6 +1572,10 @@ int m_str_split (int ms, char *s, char *delim, int trimws)
  */
 int s_strcmp_c (int mstr, const char *s)
 {
+	if (mstr < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (!s)
 		return 1;
 	return strcmp (m_str (mstr), s);
@@ -1429,7 +1584,7 @@ int s_strcmp_c (int mstr, const char *s)
 /**
  * Copies a string from one handle to another with a maximum length.
  *
- * @param dst Destination handle. If <= 0, a new one is allocated.
+ * @param dst Destination handle. If 0, a new one is allocated; <0 is an error.
  * @param src Source handle.
  * @param max Maximum number of characters to copy.
  * @return The destination handle.
@@ -1537,6 +1692,11 @@ int s_strncmpr (int str, int suffix)
 int s_readln (int buf, FILE *fp)
 {
 	int c;
+	if (buf <= 0) {
+		if (buf < 0)
+			mls_errno = MLS_EINVAL;
+		return EOF;
+	}
 	m_clear (buf);
 	while ((c = fgetc (fp)) != EOF) {
 		if (c == '\n')
@@ -1779,8 +1939,7 @@ void m_free_user (int m, void (*free_h) (void *), int only_clear)
 {
 	void *d;
 	int p;
-	m_foreach (m, p, d)
-		free_h (d);
+	m_foreach (m, p, d) free_h (d);
 	if (only_clear)
 		m_clear (m);
 	else
@@ -1798,8 +1957,8 @@ void m_free_list (int m)
 	if (!m)
 		return;
 	if (m_width (m) < sizeof (int)) {
-		ERR ("expected array of handles/int but list %d has width %d", m,
-		     (int)m_width (m));
+		ERR ("expected array of handles/int but list %d has width %d",
+		     m, (int)m_width (m));
 	}
 	m_free_user (m, m_free_ptr, 0);
 }
@@ -1819,8 +1978,7 @@ void m_concat (int a, int b)
 		return;
 	int p;
 	void *d;
-	m_foreach (b, p, d)
-		m_put (a, d);
+	m_foreach (b, p, d) m_put (a, d);
 }
 
 /* split a string by one character *delm into multiple m-array strings */
@@ -1982,7 +2140,7 @@ bool glob_match (char const *pat, char const *str, const char **a,
 			if (c == '\0')
 				return false;
 			break;
-		case '*':                  /* Any-length wildcard */
+		case '*':		  /* Any-length wildcard */
 			if (*pat == '\0') /* Optimize trailing * case */
 				return true;
 			back_pat = pat;
@@ -1991,7 +2149,7 @@ bool glob_match (char const *pat, char const *str, const char **a,
 		case '[': { /* Character class */
 			bool match = false, inverted = (*pat == '!');
 			char const *class = pat + inverted;
-			unsigned char a0 = *class++;
+			unsigned char a0 = *class ++;
 
 			do {
 				unsigned char b0 = a0;
@@ -2008,7 +2166,7 @@ bool glob_match (char const *pat, char const *str, const char **a,
 					class += 2;
 				}
 				match |= (a0 <= c && c <= b0);
-			} while ((a0 = *class++) != ']');
+			} while ((a0 = *class ++) != ']');
 
 			if (match == inverted)
 				goto backtrack;

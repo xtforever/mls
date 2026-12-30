@@ -2,6 +2,23 @@
 
 In C, strings are just pointers to bytes that end with a `0`. This is simple, but it's also where most bugs live. `mls` treats strings as first-class citizens using integer handles, making them as easy to use as in a high-level language.
 
+## 0. Handle 0 Is the Empty String
+
+In the `s_*` string API, handle `0` is shorthand for `""`. Read-only
+functions treat it as an empty string (`s_strlen(0) == 0`,
+`s_cmp(0, s_dup("")) == 0`), and mutating/creating functions allocate a new
+handle when given `0`:
+
+```c
+int s = 0;
+s = s_app(s, "hello", NULL);   // allocates, returns new handle
+s = s_trim(s);                 // same pattern for in-place mutators
+```
+
+Always use the return value for mutators. Negative handles (`-1`, …) are
+errors and set `mls_errno`. Invalid/freed positive handles still fail loudly.
+Generic `m_*` functions are unchanged (`m_buf(0) == NULL`).
+
 ## 1. Creating a String
 
 Stop worrying about `malloc` and `strlen`. Just use `s_printf` to build your string on the fly.

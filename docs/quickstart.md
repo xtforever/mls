@@ -158,7 +158,7 @@ m_destruct();
 int s = s_cstrdup("hallo");      // String-Handle (kopiert)
 printf("%s\n", m_str(s));        // "hallo"
 
-s_printf(s, m_len(s), " welt");  // anfügen mit Format
+s_printf(s, -1, " welt");        // anfügen mit Format (-1 = ans Ende)
 printf("%s\n", m_str(s));        // "hallo welt"
 
 m_free(s);
@@ -167,6 +167,11 @@ m_free(s);
 `m_tool.h`/`m_extra.h` liefern `s_printf`, `s_app`, `s_split`, `s_join` und
 mehr; `m_var.h` liefert `vs_string` (Interpolation) — siehe
 [docs/guide/string-functions.md](guide/string-functions.md).
+
+In der `s_*`-String-API bedeutet Handle `0` den leeren String `""`. Lesende
+Funktionen behandeln `0` wie `""`; Mutierer allokieren bei `0` neu und geben
+das Handle zurück (`h = s_app(h, "x", NULL)`). Negative Handles sind Fehler
+(`mls_errno`); generisches `m_*` bleibt strikt (`m_buf(0) == NULL`).
 
 ## Fehlerbehandlung in einem Satz
 

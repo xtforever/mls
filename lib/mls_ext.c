@@ -42,190 +42,6 @@ int m_binsert2 (int buf, const void *data,
 		int with_duplicates, int with_copy);
 int m_bsearch (const void *key, int list,
 	       int (*compar) (const void *, const void *));
-#ifdef MLS_DEBUG
-static void _debug_create_list (int m_uaf, const char *dfunc, int ln,
-				const char *fn, const char *fun);
-#endif
-
-struct lst_owner_st {
-	int allocated;
-	const char *fn, *fun;
-	int ln;
-	/* Lifecycle is tracked separately from the creation line so a debug
-	 * wrapper called with a negative line number (unknown location) can
-	 * never turn a valid ln into a negative "freed" marker. */
-	int freed;
-	int free_ln;
-	const char *free_fn, *free_fun;
-};
-typedef struct lst_owner_st lst_owner;
-
-struct debug_info_st {
-	char msg[500];
-	const char *me, *fn, *fun;
-	int ln, args, handle, index;
-	const void *data;
-};
-static int DEB = 0; // debug list
-static struct debug_info_st debi;
-/**
- * Records caller information for the current MLS operation.
- * Used by debug wrappers to provide context for error messages.
- *
- * @param me The name of the function being wrapped.
- * @param ln The line number of the call.
- * @param fn The filename of the call.
- * @param fun The function name of the caller.
- * @param args Bitmask indicating which arguments are valid (1:handle, 2:index,
- * 4:data).
- * @param handle The MLS handle involved in the operation.
- * @param index The index involved in the operation.
- * @param data Pointer to data involved in the operation.
- */
-static void _mlsdb_caller (const char *me, int ln, const char *fn,
-			   const char *fun, int args, int handle, int index,
-			   const void *data)
-{
-	debi.me = me;
-	debi.ln =
-		(ln >= 0) ? ln : 0; /* never record an unknown/negative line */
-	debi.fn = fn;
-	debi.fun = fun;
-	debi.args = args;
-	debi.handle = handle;
-	debi.index = index;
-	debi.data = data;
-}
-/**
- * Prints a formatted error message to stderr, followed by a newline.
- *
- * @param format The format string.
- */
-static void perr (const char *format, ...)
-{
-	va_list argptr;
-	va_start (argptr, format);
-	vfprintf (stderr, format, argptr);
-	fputc ('\n', stderr);
-	va_end (argptr);
-}
-/**
- * Validates the handle stored in the current debug info.
- * Prints detailed information about the handle's state and allocation source.
- *
- * @return 0 if the handle is valid, -1 otherwise.
- */
-static int _mlsdb_check_handle ()
-{
-	lst_t lp;
-	lst_owner *o;
-	int orig = debi.handle;
-	int h = REAL_HDL (orig);
-	int uaf = REAL_UAF (orig);
-
-	perr ("  Handle:    %d (UAF protection: %d)", h, uaf);
-
-	if (h < 0 || h >= m_len (DEB)) {
-		perr ("  Status:    Handle out of range (max=%d)", m_len (DEB));
-		return -1;
-	}
-
-	lp = (lst_t)lst (&ML, h);
-	if (lp->data == NULL) {
-		perr ("  Status:    List base address for handle %d is not "
-		      "allocated",
-		      h);
-	} else {
-		if ((*lp).uaf_protection != uaf) {
-			perr ("  Status:    uaf protection pattern does not "
-			      "match, expected:%d, got:%d",
-			      (*lp).uaf_protection, uaf);
-			return -1;
-		}
-	}
-
-	o = (lst_owner *)mls (DEB, h);
-	if (!o || o->allocated != 42) {
-		perr ("  Status:    Array was not allocated");
-		return -1;
-	}
-
-	if (o->freed) {
-		if (o->free_ln > 0)
-			perr ("  Status:    Previously removed by %s() at "
-			      "%s:%d",
-			      o->free_fun ? o->free_fun : "?",
-			      o->free_fn ? o->free_fn : "?", o->free_ln);
-		else
-			perr ("  Status:    Previously removed");
-		return -1;
-	}
-
-	perr ("  Created by: %s() at %s:%d", o->fun, o->fn, o->ln);
-
-	if (lp) {
-		perr ("  Metadata:  struct=%p, data=%p, width=%d\n"
-		      "  Buffer:    used=%d, max=%d",
-		      lp, (*lp).data, (*lp).w, (*lp).l, (*lp).max);
-	}
-
-	return 0;
-}
-/**
- * Validates the index stored in the current debug info against its handle.
- * Prints an error message if the index is out of bounds.
- *
- * @return 0 if the index is valid, -1 otherwise.
- */
-static int _mlsdb_check_index ()
-{
-	int i = debi.index, h = debi.handle;
-	if (i < -1) {
-		perr ("  Index:     %d is invalid (must be >= -1)", i);
-		return -1;
-	}
-
-	if (i >= m_len (h)) {
-		perr ("  Index:     %d is out of bounds (len=%d)", i,
-		      m_len (h));
-		return -1;
-	}
-
-	return 0;
-}
-/**
- * Performs a post-mortem analysis of the last recorded MLS operation.
- * Registered as an atexit handler. Only runs if an error was detected.
- */
-void exit_error ()
-{
-	if (!__atomic_load_n (&error_occurred, __ATOMIC_RELAXED) || !debi.me)
-		return;
-
-	perr ("\n[mls post-mortem analysis]");
-	perr ("  Operation: %s()", debi.me);
-	perr ("  Context:   Called from %s() at %s:%d", debi.fun, debi.fn,
-	      debi.ln);
-
-	if (!ML.data) {
-		perr ("  Status:    m_init not called");
-		return;
-	}
-
-	if (debi.args & 1)
-		if (_mlsdb_check_handle ())
-			return;
-
-	if (debi.args & 2)
-		if (_mlsdb_check_index ())
-			return;
-
-	if (debi.args & 4)
-		if (debi.data == NULL) {
-			perr ("No Ptr to Data given.");
-			return;
-		}
-}
 /**
  * same as m_free_strings to be used as a custom free handler.
  *
@@ -584,13 +400,7 @@ int m_dub (int m)
 	unlock_handle (src);
 
 	free_hdl &= ~MFREE_NOALLOC;
-	int ret = new_list (data, len, max, width, free_hdl);
-#ifdef MLS_DEBUG
-	if (DEB)
-		_debug_create_list (ret, __FUNCTION__, __LINE__, __FILE__,
-				    __FUNCTION__);
-#endif
-	return ret;
+	return new_list (data, len, max, width, free_hdl);
 }
 /**
  * Reserves space for n new elements in a handle's list.
@@ -804,59 +614,83 @@ int m_ins (int m, size_t p, size_t n)
  *
  * @param dest The destination handle. If <= 0, a new handle is created.
  * @param offs The offset in the destination list to start writing.
- * @param m The source handle.
+ * @param m The source handle. If <= 0, returns 0 (empty/invalid source;
+ *          s_slice() turns that into a new empty string handle).
  * @param a The starting index in the source list.
  * @param b The ending index in the source list (inclusive).
- * @return The destination handle.
+ * @return The destination handle, or 0 if m <= 0.
  */
 int m_slice (int dest, int offs, int m, int a, int b)
 {
 	size_t cnt = 0;
-	size_t len = 0;
 	size_t width = 1;
-	if (m) {
+	char stackbuf[256];
+	void *tmp = NULL;
 
-		len = m_len (m);
-		if (b < 0)
-			b += (int)len;
-		if (a < 0)
-			a += (int)len;
-		if (b >= (int)len)
-			b = (int)len - 1;
-		if (a >= (int)len)
-			a = (int)len - 1;
-		if (a < 0)
-			a = 0;
-		cnt = (b >= a) ? (size_t)(b - a + 1) : 0;
-		width = m_width (m);
-	}
-	if (dest <= 0) {
-#ifdef MLS_DEBUG
-		dest = _m_create (__LINE__, __FILE__, __FUNCTION__, cnt + offs,
-				  width);
-#else
-		dest = m_create (cnt + offs, width);
-#endif
-	}
-	m_setlen (dest, offs);
-	if (m && cnt > 0) {
-		size_t nbytes = cnt * width;
-		if (cnt > 0 && nbytes / cnt != width)
-			ERR ("Integer overflow in slice");
-		/* Copy src out first: keeps the copy overlap-safe (dest may
-		   equal m) and means only one handle slot is held at a time. */
-		lst_t src_lp = lock_handle (m, 0);
-		void *tmp = malloc (nbytes);
-		if (!tmp)
-			ERR ("Out of Memory");
-		memcpy (tmp, lst (src_lp, (size_t)a), nbytes);
+	if (offs < 0)
+		ERR ("Invalid slice offset: %d", offs);
+	if (m <= 0)
+		return 0;
+
+	/* Snapshot bounds + source data under one read lock so a concurrent
+	   resize/free cannot invalidate a/cnt before the copy. The temp buffer
+	   keeps dest==m overlap-safe. */
+	lst_t src_lp = lock_handle (m, 0);
+	size_t len = src_lp->l;
+	width = src_lp->w;
+	if (b < 0)
+		b += (int)len;
+	if (a < 0)
+		a += (int)len;
+	if (b >= (int)len)
+		b = (int)len - 1;
+	if (a >= (int)len)
+		a = (int)len - 1;
+	if (a < 0)
+		a = 0;
+	cnt = (b >= a) ? (size_t)(b - a + 1) : 0;
+	if (cnt > SIZE_MAX - (size_t)offs) {
 		unlock_handle (src_lp);
-
-		lst_t dst_lp = lock_handle (dest, 1);
-		lst_write (dst_lp, offs, tmp, cnt);
-		unlock_handle (dst_lp);
-		free (tmp);
+		ERR ("Integer overflow in slice");
 	}
+	if (cnt > 0) {
+		if (cnt > SIZE_MAX / width) {
+			unlock_handle (src_lp);
+			ERR ("Integer overflow in slice");
+		}
+		size_t nbytes = cnt * width;
+		/* ponytail: stack buffer avoids malloc for the common short
+		   slice; large slices fall back to malloc. */
+		if (nbytes <= sizeof (stackbuf)) {
+			tmp = stackbuf;
+		} else {
+			tmp = malloc (nbytes);
+			if (!tmp) {
+				unlock_handle (src_lp);
+				ERR ("Out of Memory");
+			}
+		}
+		memcpy (tmp, (char *)src_lp->data + (size_t)a * width, nbytes);
+	}
+	unlock_handle (src_lp);
+
+	/* +1 slack for width==1 so s_slice can append its NUL terminator
+	   without an immediate realloc. */
+	if (dest <= 0)
+		dest = m_create (cnt + offs + (width == 1 ? 1 : 0), width);
+	lst_t dst_lp = lock_handle (dest, 1);
+	if (cnt > 0) {
+		dst_lp->l = offs;
+		lst_write (dst_lp, offs, tmp, cnt);
+	} else {
+		if (offs > dst_lp->max &&
+		    lst_write_safe (dst_lp, offs, "", 0) != 0)
+			_mls_die (__LINE__, __FILE__, __FUNCTION__);
+		dst_lp->l = offs;
+	}
+	unlock_handle (dst_lp);
+	if (tmp && tmp != stackbuf)
+		free (tmp);
 	return dest;
 }
 /**
@@ -1382,177 +1216,31 @@ int m_bsearch_int (int buf, int key)
 			      int (*compar) (const void *, const void *));
 	return m_bsearch (&key, buf, cmp_int);
 }
-/**
- * Returns the number of currently active (allocated, unfreed) handles.
- * Excludes slot 0 (the internal free list).
- *
- * @return The count of active handles.
- */
-size_t m_count_allocated (void)
-{
-	size_t count = 0;
-	MLS_MASTER_RLOCK ();
-	if (!ML.data) {
-		MLS_MASTER_UNLOCK ();
-		return 0;
-	}
-	for (int idx = 1; idx < ML.l; idx++) {
-		lst_t l = lst (&ML, idx);
-		if (l->data && l->free_hdl != 255)
-			count++;
-	}
-	MLS_MASTER_UNLOCK ();
-	return count;
-}
-/**
- * Returns the total number of bytes allocated across all active
- * handles. Sums (capacity x width) for handles that own their memory
- * (no MFREE_NOALLOC).
- *
- * @return The total allocated bytes.
- */
-size_t m_total_bytes (void)
-{
-	size_t total = 0;
-	MLS_MASTER_RLOCK ();
-	if (!ML.data) {
-		MLS_MASTER_UNLOCK ();
-		return 0;
-	}
-	for (int idx = 1; idx < ML.l; idx++) {
-		lst_t l = lst (&ML, idx);
-		if (l->data && l->free_hdl != 255 &&
-		    !(l->free_hdl & MFREE_NOALLOC))
-			total += l->max * l->w;
-	}
-	MLS_MASTER_UNLOCK ();
-	return total;
-}
-/**
- * Returns the total number of handle slots in the master list.
- * Since slots are never removed, this equals the peak slot count.
- *
- * @return The slot count.
- */
-size_t m_peak_handles (void)
-{
-	MLS_MASTER_RLOCK ();
-	size_t slots = (size_t)ML.l;
-	MLS_MASTER_UNLOCK ();
-	return slots;
-}
-/**
- * Prints a tabular dump of all active handles to the given stream.
- * Useful for debugging leaks and understanding handle state.
- *
- * @param fp The output FILE stream (stderr if NULL).
- */
-void m_debug_print (FILE *fp)
-{
-	if (!fp)
-		fp = stderr;
-	MLS_MASTER_RLOCK ();
-	if (!ML.data) {
-		fprintf (fp, "[mls] not initialized\n");
-		MLS_MASTER_UNLOCK ();
-		return;
-	}
-	fprintf (fp, "[mls] slots=%zu\n", (size_t)ML.l);
-#ifdef MLS_DEBUG
-	m_stats_print (fp);
-#endif
-	fprintf (fp, "%-6s  %-10s  %-5s %-8s %-8s %s\n", "Idx", "Handle",
-		 "Type", "Len", "Cap", "Data");
-	for (int idx = 0; idx < ML.l; idx++) {
-		lst_t l = lst (&ML, idx);
-		if (l->data && l->free_hdl != 255) {
-			int h = (int)((unsigned int)idx) |
-				((int)(l->uaf_protection) << 24);
-			fprintf (fp, "%-6d  0x%08X  0x%02X %-8zu %-8zu %p\n",
-				 idx, h, l->free_hdl, l->l, l->max,
-				 (void *)l->data);
-		}
-	}
-	MLS_MASTER_UNLOCK ();
-}
-
-/**
- * Returns the stored creation line of a handle.
- *
- * @param m The handle.
- * @return The line number (never negative), or -1 if unknown/not tracked.
- */
-int m_debug_owner_line (int m)
-{
-	if (!DEB || !m)
-		return -1;
-	int h = REAL_HDL (m);
-	if (h <= 0 || (size_t)h >= m_len (DEB))
-		return -1;
-	lst_owner *o = (lst_owner *)mls (DEB, h);
-	return o->allocated == 42 ? o->ln : -1;
-}
-
-/**
- * Returns the lifecycle flag of a handle.
- *
- * @param m The handle.
- * @return 1 if the handle is marked freed, 0 if it is live/unknown.
- */
-int m_debug_owner_freed (int m)
-{
-	if (!DEB || !m)
-		return 0;
-	int h = REAL_HDL (m);
-	if (h <= 0 || (size_t)h >= m_len (DEB))
-		return 0;
-	lst_owner *o = (lst_owner *)mls (DEB, h);
-	return o->allocated == 42 && o->freed;
-}
-
-/* Debug implementations */
+/* Debug implementations (ext part; base wrappers live in mls_base.c) */
 #ifdef MLS_DEBUG
 /**
  * Internal debug version of m_init.
- * Initializes the master list and the debug ownership list.
+ * Initializes the master list and the debug ownership list (the latter is
+ * created inside m_base_init()).
  *
  * @return 0 on success, 1 if already initialized.
  */
-/* Called from mls_base's m_free() for every released handle. Marks the
- * handle freed in the debug list when it was freed inside library code
- * (list_free/tbl_free freeing owned values), so _m_destruct() does not
- * report false positives. */
-static void debug_on_free (int realhdl)
-{
-	if (!DEB)
-		return;
-	if ((size_t)realhdl >= m_len (DEB))
-		return;
-	lst_owner *o = (lst_owner *)mls (DEB, realhdl);
-	o->freed = 1;
-	o->free_ln = 0;
-}
-
 int _m_init ()
 {
-	if (DEB)
+	if (CS_MAP)
 		return 1;
 	m_init ();
-	DEB = m_create (100, sizeof (lst_owner));
-	mls_on_free = debug_on_free;
-	atexit (exit_error);
 	return 0;
 }
 
 /**
  * Internal debug version of m_destruct.
- * Checks for leaked lists and destroys all resources.
+ * Marks interned constant strings as library-owned, then destroys everything
+ * (the base destructor performs the leak check and frees the debug list).
  */
 void _m_destruct ()
 {
-	lst_owner *o;
-	int i;
-	if (!DEB)
+	if (!_mlsdb_active ())
 		return;
 
 	/* Interned constant strings are library-owned and deliberately live
@@ -1562,159 +1250,29 @@ void _m_destruct ()
 		m_foreach (CS_MAP, cp, cd)
 		{
 			int ch = REAL_HDL (*cd);
-			if (ch > 0 && (size_t)ch < m_len (DEB)) {
-				lst_owner *co = (lst_owner *)mls (DEB, ch);
-				co->freed = 1;
-				co->free_ln = 0;
-			}
+			if (ch > 0)
+				_mlsdb_mark_freed (ch);
 		}
 	}
 
-	for (i = -1; m_next (DEB, &i, &o);) {
-		if (o->allocated == 42 && !o->freed) {
-			WARN ("[%s:%d] [%s]: %d still allocated", o->fn, o->ln,
-			      o->fun, i);
-		}
-	}
-	mls_on_free = 0; /* no hook while freeing DEB itself */
-	m_free (DEB);
-	DEB = 0;
 	m_destruct ();
-	debi.me = NULL;
 }
 
-static void _debug_create_list (int m_uaf, const char *dfunc, int ln,
-				const char *fn, const char *fun)
+int _m_dub (int ln, const char *fn, const char *fun, int m)
 {
-	_mlsdb_caller (dfunc, ln, fn, fun, 0, 0, 0, 0);
-	int m = REAL_HDL (m_uaf);
-	int len = m_len (DEB);
-	if (m >= len) {
-		m_new (DEB, m - len + 1);
-	}
-
-	lst_owner *lo = (lst_owner *)mls (DEB, m);
-	/* An unknown (negative) line must not overwrite a real debug line. */
-	lo->ln = (ln >= 0) ? ln : 0;
-	lo->fn = fn;
-	lo->fun = fun;
-	lo->allocated = 42;
-	lo->freed = 0;
-	lo->free_ln = 0;
-	lo->free_fn = NULL;
-	lo->free_fun = NULL;
-	TRACE (1, "[%s:%d] [%s] %s(): New: %d (real: %d)", fn, lo->ln, fun,
-	       dfunc, m_uaf, m);
+	int ret = m_dub (m);
+	if (ret > 0 && _mlsdb_active ())
+		_debug_create_list (ret, __FUNCTION__, ln, fn, fun);
+	return ret;
 }
 
-/**
- * Internal debug version of m_alloc.
- * Records caller information and allocation source.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param n Initial maximum elements.
- * @param w Element width.
- * @return The new handle.
- */
-int _m_alloc (int ln, const char *fn, const char *fun, size_t n, size_t w,
-	      uint8_t hfree)
+int _m_slice (int ln, const char *fn, const char *fun, int dest, int offs,
+	      int m, int a, int b)
 {
-	int m_uaf = m_alloc (n, w, hfree);
-	_debug_create_list (m_uaf, __FUNCTION__, ln, fn, fun);
-	return m_uaf;
-}
-
-/**
- * Internal debug version of m_free.
- * Records caller information and marks the list as freed in the debug
- * tracker.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param m The handle to free.
- * @return 0.
- */
-int _m_free (int ln, const char *fn, const char *fun, int m)
-{
-	int h = REAL_HDL (m);
-
-	TRACE (1, "[DEBUG] Free List %d", h);
-
-	if (!h)
-		return 0;
-
-	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 1, m, 0, 0);
-	m_free (m);
-
-	if ((size_t)h >= m_len (DEB)) {
-		WARN ("h=%d not in debug list", h);
-		return 0;
-	}
-
-	lst_owner *o = (lst_owner *)mls (DEB, h);
-	/* Keep the creation line intact; lifecycle lives in `freed`.  A
-	 * negative ln means "unknown call site" and must not clobber it. */
-	o->freed = 1;
-	o->free_ln = (ln >= 0) ? ln : 0;
-	o->free_fun = fun;
-	o->free_fn = fn;
-
-	return 0;
-}
-
-/**
- * Internal debug version of mls.
- * Records caller information and bounds checks the access.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param h The handle.
- * @param i The index.
- * @return A pointer to the element.
- */
-void *_mls (int ln, const char *fn, const char *fun, int h, size_t i)
-{
-	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 3, h, (int)i, 0);
-	return mls (h, i);
-}
-
-/**
- * Internal debug version of m_put.
- * Records caller information.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param h The handle.
- * @param d Pointer to the element data.
- * @return The index of the appended element.
- */
-int _m_put (int ln, const char *fn, const char *fun, int h, const void *d)
-{
-	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 5, h, 0, d);
-	return m_put (h, d);
-}
-
-/**
- * Internal debug version of m_next.
- * Records caller information.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param h The handle.
- * @param i Pointer to the current index.
- * @param d Pointer to store the address of the next element.
- * @return 1 if an element was found, 0 otherwise.
- */
-int _m_next (int ln, const char *fn, const char *fun, int h, int *i, void *d)
-{
-	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 7, h, i ? *i : -1, d);
-	return m_next (h, i, d);
+	int ret = m_slice (dest, offs, m, a, b);
+	if (dest <= 0 && ret > 0 && _mlsdb_active ())
+		_debug_create_list (ret, __FUNCTION__, ln, fn, fun);
+	return ret;
 }
 
 /**
@@ -1730,41 +1288,6 @@ void _m_clear (int ln, const char *fn, const char *fun, int h)
 {
 	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 1, h, 0, 0);
 	m_clear (h);
-}
-
-/**
- * Internal debug version of m_buf.
- * Records caller information.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param m The handle.
- * @return A pointer to the data buffer.
- */
-void *_m_buf (int ln, const char *fn, const char *fun, int m)
-{
-	if (!m)
-		return 0;
-	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 3, m, 0, 0);
-	return m_buf (m);
-}
-
-/**
- * Internal debug version of m_create.
- * Records caller information and allocation source.
- *
- * @param ln Caller line number.
- * @param fn Caller filename.
- * @param fun Caller function name.
- * @param n Initial maximum elements.
- * @param w Element width.
- * @param hfree The free handler ID.
- * @return The new handle.
- */
-int _m_create (int ln, const char *fn, const char *fun, size_t n, size_t w)
-{
-	return _m_alloc (ln, fn, fun, n, w, MFREE);
 }
 
 int _s_ccstr (int ln, const char *fn, const char *fun, const char *s)

@@ -689,86 +689,6 @@ master list. Does not touch ext state.
 
 ## File: `mls_ext.c`
 
-### `_mlsdb_caller`
-
-**Signature:**
-```c
-static void _mlsdb_caller(const char *me, int ln, const char *fn,
-			   const char *fun, int args, int handle, int index,
-			   const void *data)
-```
-
-Records caller information for the current MLS operation.
-Used by debug wrappers to provide context for error messages.
-
-4:data).
-
-**Parameters:**
-- me The name of the function being wrapped.
-- ln The line number of the call.
-- fn The filename of the call.
-- fun The function name of the caller.
-- args Bitmask indicating which arguments are valid (1:handle, 2:index,
-- handle The MLS handle involved in the operation.
-- index The index involved in the operation.
-- data Pointer to data involved in the operation.
-
----
-
-### `perr`
-
-**Signature:**
-```c
-static void perr(const char *format, ...)
-```
-
-Prints a formatted error message to stderr, followed by a newline.
-
-**Parameters:**
-- format The format string.
-
----
-
-### `_mlsdb_check_handle`
-
-**Signature:**
-```c
-static int _mlsdb_check_handle()
-```
-
-Validates the handle stored in the current debug info.
-Prints detailed information about the handle's state and allocation source.
-
-**Returns:** 0 if the handle is valid, -1 otherwise.
-
----
-
-### `_mlsdb_check_index`
-
-**Signature:**
-```c
-static int _mlsdb_check_index()
-```
-
-Validates the index stored in the current debug info against its handle.
-Prints an error message if the index is out of bounds.
-
-**Returns:** 0 if the index is valid, -1 otherwise.
-
----
-
-### `exit_error`
-
-**Signature:**
-```c
-void exit_error()
-```
-
-Performs a post-mortem analysis of the last recorded MLS operation.
-Registered as an atexit handler. Only runs if an error was detected.
-
----
-
 ### `free_strings_wrap`
 
 **Signature:**
@@ -1189,14 +1109,16 @@ TODO
 Extracts a sub-range of elements from one list and appends or writes them
 into another. Supports negative indices (relative to end of list).
 
+s_slice() turns that into a new empty string handle).
+
 **Parameters:**
 - dest The destination handle. If <= 0, a new handle is created.
 - offs The offset in the destination list to start writing.
-- m The source handle.
+- m The source handle. If <= 0, returns 0 (empty/invalid source;
 - a The starting index in the source list.
 - b The ending index in the source list (inclusive).
 
-**Returns:** The destination handle.
+**Returns:** The destination handle, or 0 if m <= 0.
 
 ---
 
@@ -1631,111 +1553,16 @@ Searches for an integer in a sorted list using binary search.
 
 ---
 
-### `m_count_allocated`
+### `_m_init`
 
 **Signature:**
 ```c
-size_t m_count_allocated(void)
-```
-
-Returns the number of currently active (allocated, unfreed) handles.
-Excludes slot 0 (the internal free list).
-
-**Returns:** The count of active handles.
-
----
-
-### `m_total_bytes`
-
-**Signature:**
-```c
-size_t m_total_bytes(void)
-```
-
-Returns the total number of bytes allocated across all active
-handles. Sums (capacity x width) for handles that own their memory
-(no MFREE_NOALLOC).
-
-**Returns:** The total allocated bytes.
-
----
-
-### `m_peak_handles`
-
-**Signature:**
-```c
-size_t m_peak_handles(void)
-```
-
-Returns the total number of handle slots in the master list.
-Since slots are never removed, this equals the peak slot count.
-
-**Returns:** The slot count.
-
----
-
-### `m_debug_print`
-
-**Signature:**
-```c
-void m_debug_print(FILE *fp)
-```
-
-Prints a tabular dump of all active handles to the given stream.
-Useful for debugging leaks and understanding handle state.
-
-**Parameters:**
-- fp The output FILE stream (stderr if NULL).
-
----
-
-### `m_debug_owner_line`
-
-**Signature:**
-```c
-int m_debug_owner_line(int m)
-```
-
-Returns the stored creation line of a handle.
-
-**Parameters:**
-- m The handle.
-
-**Returns:** The line number (never negative), or -1 if unknown/not tracked.
-
----
-
-### `m_debug_owner_freed`
-
-**Signature:**
-```c
-int m_debug_owner_freed(int m)
-```
-
-Returns the lifecycle flag of a handle.
-
-**Parameters:**
-- m The handle.
-
-**Returns:** 1 if the handle is marked freed, 0 if it is live/unknown.
-
----
-
-### `debug_on_free`
-
-**Signature:**
-```c
-static void debug_on_free(int realhdl)
+int _m_init()
 ```
 
 Internal debug version of m_init.
-Initializes the master list and the debug ownership list.
-
-/
-/* Called from mls_base's m_free() for every released handle. Marks the
-handle freed in the debug list when it was freed inside library code
-(list_free/tbl_free freeing owned values), so _m_destruct() does not
-report false positives.
+Initializes the master list and the debug ownership list (the latter is
+created inside m_base_init()).
 
 **Returns:** 0 on success, 1 if already initialized.
 
@@ -1749,114 +1576,8 @@ void _m_destruct()
 ```
 
 Internal debug version of m_destruct.
-Checks for leaked lists and destroys all resources.
-
----
-
-### `_m_alloc`
-
-**Signature:**
-```c
-int _m_alloc(int ln, const char *fn, const char *fun, size_t n, size_t w,
-	      uint8_t hfree)
-```
-
-Internal debug version of m_alloc.
-Records caller information and allocation source.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- n Initial maximum elements.
-- w Element width.
-
-**Returns:** The new handle.
-
----
-
-### `_m_free`
-
-**Signature:**
-```c
-int _m_free(int ln, const char *fn, const char *fun, int m)
-```
-
-Internal debug version of m_free.
-Records caller information and marks the list as freed in the debug
-tracker.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- m The handle to free.
-
-**Returns:** 0.
-
----
-
-### `_mls`
-
-**Signature:**
-```c
-void * _mls(int ln, const char *fn, const char *fun, int h, size_t i)
-```
-
-Internal debug version of mls.
-Records caller information and bounds checks the access.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- h The handle.
-- i The index.
-
-**Returns:** A pointer to the element.
-
----
-
-### `_m_put`
-
-**Signature:**
-```c
-int _m_put(int ln, const char *fn, const char *fun, int h, const void *d)
-```
-
-Internal debug version of m_put.
-Records caller information.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- h The handle.
-- d Pointer to the element data.
-
-**Returns:** The index of the appended element.
-
----
-
-### `_m_next`
-
-**Signature:**
-```c
-int _m_next(int ln, const char *fn, const char *fun, int h, int *i, void *d)
-```
-
-Internal debug version of m_next.
-Records caller information.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- h The handle.
-- i Pointer to the current index.
-- d Pointer to store the address of the next element.
-
-**Returns:** 1 if an element was found, 0 otherwise.
+Marks interned constant strings as library-owned, then destroys everything
+(the base destructor performs the leak check and frees the debug list).
 
 ---
 
@@ -1875,48 +1596,6 @@ Records caller information.
 - fn Caller filename.
 - fun Caller function name.
 - h The handle.
-
----
-
-### `_m_buf`
-
-**Signature:**
-```c
-void * _m_buf(int ln, const char *fn, const char *fun, int m)
-```
-
-Internal debug version of m_buf.
-Records caller information.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- m The handle.
-
-**Returns:** A pointer to the data buffer.
-
----
-
-### `_m_create`
-
-**Signature:**
-```c
-int _m_create(int ln, const char *fn, const char *fun, size_t n, size_t w)
-```
-
-Internal debug version of m_create.
-Records caller information and allocation source.
-
-**Parameters:**
-- ln Caller line number.
-- fn Caller filename.
-- fun Caller function name.
-- n Initial maximum elements.
-- w Element width.
-- hfree The free handler ID.
-
-**Returns:** The new handle.
 
 ---
 
@@ -2087,8 +1766,10 @@ int s_app(int m, ...)
 
 Appends one or more C-style strings to a string buffer.
 
+an error.
+
 **Parameters:**
-- m The handle of the string buffer. If <= 0, a new one is allocated.
+- m The handle of the string buffer. If 0, a new one is allocated; <0 is
 - ... Variable list of C-style strings, terminated by NULL.
 
 **Returns:** The handle of the string buffer.
@@ -2104,8 +1785,10 @@ int vas_printf(int m, int p, const char *format, va_list ap)
 
 Formatted append to a string buffer using a va_list.
 
+an error.
+
 **Parameters:**
-- m The handle of the string buffer. If <= 0, a new one is allocated.
+- m The handle of the string buffer. If 0, a new one is allocated; <0 is
 - p The position to start writing. If < 0 or > length, it appends.
 - format The format string.
 - ap The va_list of arguments.
@@ -2427,8 +2110,10 @@ int s_cat(int h, const char *src)
 
 Concatenates a C-style string to a string buffer.
 
+an error.
+
 **Parameters:**
-- h The handle of the string buffer. If <= 0, a new one is allocated.
+- h The handle of the string buffer. If 0, a new one is allocated; <0 is
 - src The C-style string to concatenate.
 
 **Returns:** The handle of the string buffer.
@@ -2444,8 +2129,10 @@ int s_mcat(int h, int src)
 
 Concatenates the content of a string buffer to a string buffer.
 
+an error.
+
 **Parameters:**
-- h The handle of the string buffer. If <= 0, a new one is allocated.
+- h The handle of the string buffer. If 0, a new one is allocated; <0 is
 - src The handle of the string buffer to concatenate.
 
 **Returns:** The handle of the string buffer.
@@ -2461,8 +2148,10 @@ int s_ncat(int h, const char *src, int n)
 
 Concatenates up to n characters of a C-style string to a string buffer.
 
+an error.
+
 **Parameters:**
-- h The handle of the string buffer. If <= 0, a new one is allocated.
+- h The handle of the string buffer. If 0, a new one is allocated; <0 is
 - src The C-style string to concatenate.
 - n Maximum number of characters to concatenate.
 
@@ -2902,10 +2591,10 @@ int s_strcpy_c(int out, const char *s)
 
 Copies a C-style string into an existing string buffer.
 
-allocated.
+allocated; <0 is an error.
 
 **Parameters:**
-- out Handle of the destination string buffer. If <= 0, a new one is
+- out Handle of the destination string buffer. If 0, a new one is
 - s The C-style string.
 
 **Returns:** The handle of the string buffer.
@@ -2921,10 +2610,10 @@ int s_strcpy(int out, int in)
 
 Copies a MLS-style string into an string buffer.
 
-allocated.
+allocated; <0 is an error.
 
 **Parameters:**
-- out Handle of the destination string buffer. If <= 0, a new one is
+- out Handle of the destination string buffer. If 0, a new one is
 - s The MLS-style string.
 
 **Returns:** The handle of the string buffer.
@@ -3169,7 +2858,7 @@ int m_strncpy(int dst, int src, int max)
 Copies a string from one handle to another with a maximum length.
 
 **Parameters:**
-- dst Destination handle. If <= 0, a new one is allocated.
+- dst Destination handle. If 0, a new one is allocated; <0 is an error.
 - src Source handle.
 - max Maximum number of characters to copy.
 
@@ -3951,10 +3640,12 @@ long s_to_long(int h)
 
 Converts a string to a long integer.
 
+(<0 sets mls_errno).
+
 **Parameters:**
 - h The string handle.
 
-**Returns:** The long value of the string, or 0 if string is empty or invalid.
+**Returns:** The long value of the string, or 0 if empty (handle 0 = "") or error
 
 ---
 

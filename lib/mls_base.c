@@ -19,35 +19,29 @@ MLS_THREAD_LOCAL const char *mls_errfile = "";
 MLS_THREAD_LOCAL int mls_errline = 0;
 int error_occurred = 0;
 static int UAF_PROTECTION = 0;
-struct ls_st ML = {0}; // stack allocated vars
+struct ls_st ML = {0}; // global master handle list
 #if MLS_THREAD_SAFE
 pthread_rwlock_t ml_lock;
 pthread_mutex_t cs_map_lock = PTHREAD_MUTEX_INITIALIZER;
 static MLS_THREAD_LOCAL int freeing_handle = 0;
 static pthread_once_t ml_lock_once = PTHREAD_ONCE_INIT;
-static int ml_lock_inited = 0;
 
 /* ml_lock is a recursive reader/writer lock: read operations (lock_handle
    with write=0) run concurrently, writes are exclusive. mls re-enters itself
    (m_alloc -> m_len(FH), m_free -> mls(FH), ...), so each thread tracks its
-   nesting stack and only the outermost acquisition touches the rwlock.
+   nesting depth and only the outermost acquisition touches the rwlock.
    A read->write upgrade is not supported (would deadlock); it is a
    programmer error and reported by ERR(). */
 #define MLS_LOCK_MAX_DEPTH 16
-static MLS_THREAD_LOCAL unsigned char ml_lock_stack[MLS_LOCK_MAX_DEPTH];
+static MLS_THREAD_LOCAL int ml_lock_outer_write = 0;
 static MLS_THREAD_LOCAL int ml_lock_depth = 0;
 
-static void ml_lock_do_init (void)
-{
-	pthread_rwlock_init (&ml_lock, NULL);
-	__atomic_store_n (&ml_lock_inited, 1, __ATOMIC_RELEASE);
-}
+static void ml_lock_do_init (void) { pthread_rwlock_init (&ml_lock, NULL); }
 void ml_lock_init (void) { pthread_once (&ml_lock_once, ml_lock_do_init); }
 
 void mls_master_lock (int write)
 {
-	if (!__atomic_load_n (&ml_lock_inited, __ATOMIC_ACQUIRE))
-		ml_lock_init ();
+	ml_lock_init ();
 	int depth = ml_lock_depth;
 	if (depth >= MLS_LOCK_MAX_DEPTH)
 		ERR ("master lock nesting too deep");
@@ -56,10 +50,10 @@ void mls_master_lock (int write)
 			pthread_rwlock_wrlock (&ml_lock);
 		else
 			pthread_rwlock_rdlock (&ml_lock);
-	} else if (write && ml_lock_stack[0] != 2) {
+		ml_lock_outer_write = write;
+	} else if (write && !ml_lock_outer_write) {
 		ERR ("master lock read->write upgrade");
 	}
-	ml_lock_stack[depth] = write ? 2 : 1;
 	ml_lock_depth = depth + 1;
 }
 void mls_master_unlock (void)
@@ -69,8 +63,10 @@ void mls_master_unlock (void)
 		ERR ("master lock underflow");
 	depth--;
 	ml_lock_depth = depth;
-	if (depth == 0)
+	if (depth == 0) {
+		ml_lock_outer_write = 0;
 		pthread_rwlock_unlock (&ml_lock);
+	}
 }
 #else
 static int freeing_handle = 0;
@@ -175,23 +171,6 @@ static void stats_reset (void)
 }
 #endif
 
-static inline lst_t get_list_locked (int m)
-{
-	int idx = REAL_HDL (m);
-	int uaf = REAL_UAF (m);
-	if (idx < 0 || idx >= ML.l) {
-		ERR ("Invalid Handle %d", idx);
-	}
-	lst_t l = lst (&ML, idx);
-
-	if (l->uaf_protection != uaf) {
-		ERR ("uaf protection pattern does not match, expected:%d, "
-		     "got:%d",
-		     l->uaf_protection, uaf);
-	}
-
-	return l;
-}
 /* One locking core for both paths.
    die=1: invalid handle, UAF mismatch, unallocated/freed list -> ERR()+exit.
    die=0: same conditions set mls_errno and return NULL (used only by
@@ -225,14 +204,19 @@ static lst_t lock_handle_core (int m, int write, int die)
 	/* data + free_hdl are checked under ml_lock, so they
 	   cannot change concurrently. Returning lp with ml_lock still held
 	   stops ML.data from being realloc'd (moved) under the caller. */
-	if (lp->data == NULL ||
-	    (lp->free_hdl == 255 &&
-	     (!die || REAL_HDL (freeing_handle) != REAL_HDL (m)))) {
+	if (lp->data == NULL) {
 		MLS_MASTER_UNLOCK ();
 		if (die)
-			ERR (lp->data == NULL ? "List %d not allocated"
-					      : "List %d is being freed",
-			     REAL_HDL (m));
+			ERR ("List %d not allocated", REAL_HDL (m));
+		mls_errno = MLS_EUAF;
+		return NULL;
+	}
+	/* A handle is only accessible while its free callback runs (same
+	   thread, exact handle); m_is_freed (die=0) always sees it as dead. */
+	if (lp->free_hdl == NOHDL && (!die || freeing_handle != m)) {
+		MLS_MASTER_UNLOCK ();
+		if (die)
+			ERR ("List %d is being freed", REAL_HDL (m));
 		mls_errno = MLS_EUAF;
 		return NULL;
 	}
@@ -413,7 +397,8 @@ void deb_trace (int l, int line, const char *file, const char *function,
 	va_start (ap, format);
 	vsnprintf (buf, sizeof (buf), format, ap);
 	va_end (ap);
-	fprintf (stderr, "[mls trace %d] %s(): %s\n", l, function, buf);
+	fprintf (stderr, "[mls trace %d] %s:%d %s(): %s\n", l, file, line,
+		 function, buf);
 }
 const char *mls_errmsg (int code)
 {
@@ -487,7 +472,7 @@ void lst_create (lst_t l, size_t max, size_t w)
 		w = 1;
 
 	size_t alloc_size = max * w;
-	if (max > 0 && alloc_size / max != w) {
+	if (alloc_size / max != w) {
 		ERR ("Integer overflow in allocation");
 	}
 
@@ -612,10 +597,8 @@ int lst_next (lst_t l, int *p, void *data)
 	if (!l)
 		return 0;
 	(*p)++;
-	if (*p < 0) {
+	if (*p < 0)
 		ERR ("Wrong Arg p=%d", *p);
-		return 0;
-	}
 	if ((size_t)*p >= l->l)
 		return 0;
 	if (data)
@@ -663,19 +646,8 @@ int lst_write (lst_t lp, size_t p, const void *data, size_t n)
 
 static inline lst_t get_list (int m)
 {
-	lst_t lp;
-
-	MLS_MASTER_LOCK ();
-	lp = get_list_locked (m);
-	if (lp->data == NULL) {
-		MLS_MASTER_UNLOCK ();
-		ERR ("List %d not allocated", REAL_HDL (m));
-	}
-	if (lp->free_hdl == 255) {
-		MLS_MASTER_UNLOCK ();
-		ERR ("List %d is being freed", REAL_HDL (m));
-	}
-	MLS_MASTER_UNLOCK ();
+	lst_t lp = lock_handle (m, 0);
+	unlock_handle (lp);
 	return lp;
 }
 /**
@@ -723,6 +695,7 @@ static int get_free_hdl (void)
 
 	return last_created_hdl;
 }
+static char noalloc_placeholder[1];
 /**
  * Non-aborting version of m_alloc(): returns -1 and sets mls_errno on
  * OOM or size overflow. A bad free-handler ID is a parameter error and
@@ -739,10 +712,10 @@ int m_alloc_safe (size_t max, size_t w, uint8_t hfree)
 		max = 1;
 	if (w == 0)
 		w = 1;
-	char *data = "";
+	char *data = noalloc_placeholder;
 	if (!(hfree & MFREE_NOALLOC)) {
 		size_t alloc_size = max * w;
-		if (max > 0 && alloc_size / max != w) {
+		if (alloc_size / max != w) {
 			mls_errno = MLS_EOVERFLOW;
 			return -1;
 		}
@@ -751,6 +724,10 @@ int m_alloc_safe (size_t max, size_t w, uint8_t hfree)
 			mls_errno = MLS_ENOMEM;
 			return -1;
 		}
+	} else {
+		/* no owned buffer yet: m_set_data() attaches caller memory;
+		   max=0 makes any write/resize hit the NOALLOC guard */
+		max = 0;
 	}
 	return new_list (data, 0, max, w, hfree);
 }
@@ -790,7 +767,6 @@ int m_free (int m)
 	TRACE (1, "RH: %d, Hdl: %d", realh, m);
 	if (m <= 0) /* m_free is safe on invalid handles (0 and error -1) */
 		return 0;
-retry:
 	lst_t lp = lock_handle (m, 1);
 	int freehdl = lp->free_hdl;
 	int hdl = freehdl & MFREE_MASK;
@@ -809,10 +785,6 @@ retry:
 		ERR ("no such handler: %d, List:%d", hdl, realh);
 	}
 	free_fn_t xfree = *(free_fn_t *)mls (FH, hdl);
-	if (lp->free_hdl != freehdl) {
-		unlock_handle (lp);
-		goto retry;
-	}
 	lp->free_hdl = 255; /* Mark handle as being freed */
 	if (xfree) {
 		unlock_handle (lp);
@@ -829,11 +801,10 @@ simple_free : {
 	size_t freed_bytes = owns ? lp->max * lp->w : 0;
 #endif
 	if (!(freehdl & MFREE_NOALLOC)) {
-		if (lp->data && lp->max > 0) {
 #ifdef MLS_DEBUG
+		if (lp->data && lp->max > 0)
 			memset (lp->data, 0, lp->max * lp->w);
 #endif
-		}
 		free (lp->data);
 	}
 	lp->data = 0;
@@ -1182,6 +1153,401 @@ void m_stats_print (FILE *fp)
 #endif
 }
 
+/* ---- Debug layer (base self-contained) ---------------------------------- */
+
+struct lst_owner_st {
+	int allocated;
+	const char *fn, *fun;
+	int ln;
+	/* Lifecycle is tracked separately from the creation line so a debug
+	 * wrapper called with a negative line number (unknown location) can
+	 * never turn a valid ln into a negative "freed" marker. */
+	int freed;
+	int free_ln;
+	const char *free_fn, *free_fun;
+};
+typedef struct lst_owner_st lst_owner;
+
+struct debug_info_st {
+	char msg[500];
+	const char *me, *fn, *fun;
+	int ln, args, handle, index;
+	const void *data;
+};
+static int DEB = 0; /* debug ownership list */
+static struct debug_info_st debi;
+
+void _mlsdb_caller (const char *me, int ln, const char *fn, const char *fun,
+		    int args, int handle, int index, const void *data)
+{
+	debi.me = me;
+	debi.ln =
+		(ln >= 0) ? ln : 0; /* never record an unknown/negative line */
+	debi.fn = fn;
+	debi.fun = fun;
+	debi.args = args;
+	debi.handle = handle;
+	debi.index = index;
+	debi.data = data;
+}
+
+#ifdef MLS_DEBUG
+static void perr (const char *format, ...)
+{
+	va_list argptr;
+	va_start (argptr, format);
+	vfprintf (stderr, format, argptr);
+	fputc ('\n', stderr);
+	va_end (argptr);
+}
+
+static int _mlsdb_check_handle (void)
+{
+	lst_t lp;
+	lst_owner *o;
+	int orig = debi.handle;
+	int h = REAL_HDL (orig);
+	int uaf = REAL_UAF (orig);
+
+	perr ("  Handle:    %d (UAF protection: %d)", h, uaf);
+
+	if (h < 0 || h >= m_len (DEB)) {
+		perr ("  Status:    Handle out of range (max=%d)", m_len (DEB));
+		return -1;
+	}
+
+	lp = (lst_t)lst (&ML, h);
+	if (lp->data == NULL) {
+		perr ("  Status:    List base address for handle %d is not "
+		      "allocated",
+		      h);
+	} else {
+		if ((*lp).uaf_protection != uaf) {
+			perr ("  Status:    uaf protection pattern does not "
+			      "match, expected:%d, got:%d",
+			      (*lp).uaf_protection, uaf);
+			return -1;
+		}
+	}
+
+	o = (lst_owner *)mls (DEB, h);
+	if (!o || o->allocated != 42) {
+		perr ("  Status:    Array was not allocated");
+		return -1;
+	}
+
+	if (o->freed) {
+		if (o->free_ln > 0)
+			perr ("  Status:    Previously removed by %s() at "
+			      "%s:%d",
+			      o->free_fun ? o->free_fun : "?",
+			      o->free_fn ? o->free_fn : "?", o->free_ln);
+		else
+			perr ("  Status:    Previously removed");
+		return -1;
+	}
+
+	perr ("  Created by: %s() at %s:%d", o->fun, o->fn, o->ln);
+
+	if (lp) {
+		perr ("  Metadata:  struct=%p, data=%p, width=%d\n"
+		      "  Buffer:    used=%d, max=%d",
+		      lp, (*lp).data, (*lp).w, (*lp).l, (*lp).max);
+	}
+
+	return 0;
+}
+
+static int _mlsdb_check_index (void)
+{
+	int i = debi.index, h = debi.handle;
+	if (i < -1) {
+		perr ("  Index:     %d is invalid (must be >= -1)", i);
+		return -1;
+	}
+
+	if (i >= m_len (h)) {
+		perr ("  Index:     %d is out of bounds (len=%d)", i,
+		      m_len (h));
+		return -1;
+	}
+
+	return 0;
+}
+
+static void exit_error (void)
+{
+	if (!__atomic_load_n (&error_occurred, __ATOMIC_RELAXED) || !debi.me)
+		return;
+
+	perr ("\n[mls post-mortem analysis]");
+	perr ("  Operation: %s()", debi.me);
+	perr ("  Context:   Called from %s() at %s:%d", debi.fun, debi.fn,
+	      debi.ln);
+
+	if (!ML.data) {
+		perr ("  Status:    m_init not called");
+		return;
+	}
+
+	if (debi.args & 1)
+		if (_mlsdb_check_handle ())
+			return;
+
+	if (debi.args & 2)
+		if (_mlsdb_check_index ())
+			return;
+
+	if (debi.args & 4)
+		if (debi.data == NULL) {
+			perr ("No Ptr to Data given.");
+			return;
+		}
+}
+
+int _mlsdb_active (void) { return DEB != 0; }
+
+void _mlsdb_mark_freed (int realhdl)
+{
+	if (!DEB)
+		return;
+	lst_t dl = lock_handle (DEB, 1);
+	if ((size_t)realhdl < dl->l) {
+		lst_owner *o = (lst_owner *)lst (dl, (size_t)realhdl);
+		o->freed = 1;
+		o->free_ln = 0;
+	}
+	unlock_handle (dl);
+}
+
+static void debug_on_free (int realhdl) { _mlsdb_mark_freed (realhdl); }
+
+static void _mlsdb_teardown (void)
+{
+	lst_owner *o;
+	int i;
+	if (!DEB)
+		return;
+	for (i = -1; m_next (DEB, &i, &o);) {
+		if (o->allocated == 42 && !o->freed) {
+			WARN ("[%s:%d] [%s]: %d still allocated", o->fn, o->ln,
+			      o->fun, i);
+		}
+	}
+	mls_on_free = 0; /* no hook while freeing DEB itself */
+	m_free (DEB);
+	DEB = 0;
+	debi.me = NULL;
+}
+
+void _debug_create_list (int m_uaf, const char *dfunc, int ln, const char *fn,
+			 const char *fun)
+{
+	_mlsdb_caller (dfunc, ln, fn, fun, 0, 0, 0, 0);
+	int m = REAL_HDL (m_uaf);
+	lst_t dl = lock_handle (DEB, 1);
+	size_t need = (size_t)m + 1;
+	if (need > dl->l) {
+		if (need > dl->max && lst_resize_safe (dl, need) != 0) {
+			unlock_handle (dl);
+			ERR ("cannot grow debug list");
+		}
+		dl->l = need;
+	}
+
+	lst_owner *lo = (lst_owner *)lst (dl, (size_t)m);
+	/* An unknown (negative) line must not overwrite a real debug line. */
+	lo->ln = (ln >= 0) ? ln : 0;
+	lo->fn = fn;
+	lo->fun = fun;
+	lo->allocated = 42;
+	lo->freed = 0;
+	lo->free_ln = 0;
+	lo->free_fn = NULL;
+	lo->free_fun = NULL;
+	TRACE (1, "[%s:%d] [%s] %s(): New: %d (real: %d)", fn, lo->ln, fun,
+	       dfunc, m_uaf, m);
+	unlock_handle (dl);
+}
+
+int _m_alloc (int ln, const char *fn, const char *fun, size_t n, size_t w,
+	      uint8_t hfree)
+{
+	int m_uaf = m_alloc (n, w, hfree);
+	_debug_create_list (m_uaf, __FUNCTION__, ln, fn, fun);
+	return m_uaf;
+}
+
+int _m_free (int ln, const char *fn, const char *fun, int m)
+{
+	int h = REAL_HDL (m);
+
+	TRACE (1, "[DEBUG] Free List %d", h);
+
+	if (!h)
+		return 0;
+
+	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 1, m, 0, 0);
+	m_free (m);
+
+	lst_t dl = lock_handle (DEB, 1);
+	if ((size_t)h >= dl->l) {
+		unlock_handle (dl);
+		WARN ("h=%d not in debug list", h);
+		return 0;
+	}
+
+	lst_owner *o = (lst_owner *)lst (dl, (size_t)h);
+	/* Keep the creation line intact; lifecycle lives in `freed`.  A
+	 * negative ln means "unknown call site" and must not clobber it. */
+	o->freed = 1;
+	o->free_ln = (ln >= 0) ? ln : 0;
+	o->free_fun = fun;
+	o->free_fn = fn;
+	unlock_handle (dl);
+
+	return 0;
+}
+
+void *_mls (int ln, const char *fn, const char *fun, int h, size_t i)
+{
+	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 3, h, (int)i, 0);
+	return mls (h, i);
+}
+
+int _m_put (int ln, const char *fn, const char *fun, int h, const void *d)
+{
+	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 5, h, 0, d);
+	return m_put (h, d);
+}
+
+int _m_next (int ln, const char *fn, const char *fun, int h, int *i, void *d)
+{
+	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 7, h, i ? *i : -1, d);
+	return m_next (h, i, d);
+}
+
+void *_m_buf (int ln, const char *fn, const char *fun, int m)
+{
+	if (!m)
+		return 0;
+	_mlsdb_caller (__FUNCTION__, ln, fn, fun, 3, m, 0, 0);
+	return m_buf (m);
+}
+
+int _m_create (int ln, const char *fn, const char *fun, size_t n, size_t w)
+{
+	return _m_alloc (ln, fn, fun, n, w, MFREE);
+}
+#endif
+
+size_t m_count_allocated (void)
+{
+	size_t count = 0;
+	MLS_MASTER_RLOCK ();
+	if (!ML.data) {
+		MLS_MASTER_UNLOCK ();
+		return 0;
+	}
+	for (int idx = 1; idx < ML.l; idx++) {
+		lst_t l = lst (&ML, idx);
+		if (l->data && l->free_hdl != NOHDL)
+			count++;
+	}
+	MLS_MASTER_UNLOCK ();
+	return count;
+}
+
+size_t m_total_bytes (void)
+{
+	size_t total = 0;
+	MLS_MASTER_RLOCK ();
+	if (!ML.data) {
+		MLS_MASTER_UNLOCK ();
+		return 0;
+	}
+	for (int idx = 1; idx < ML.l; idx++) {
+		lst_t l = lst (&ML, idx);
+		if (l->data && l->free_hdl != NOHDL &&
+		    !(l->free_hdl & MFREE_NOALLOC))
+			total += l->max * l->w;
+	}
+	MLS_MASTER_UNLOCK ();
+	return total;
+}
+
+size_t m_peak_handles (void)
+{
+	MLS_MASTER_RLOCK ();
+	size_t slots = (size_t)ML.l;
+	MLS_MASTER_UNLOCK ();
+	return slots;
+}
+
+void m_debug_print (FILE *fp)
+{
+	if (!fp)
+		fp = stderr;
+	MLS_MASTER_RLOCK ();
+	if (!ML.data) {
+		fprintf (fp, "[mls] not initialized\n");
+		MLS_MASTER_UNLOCK ();
+		return;
+	}
+	fprintf (fp, "[mls] slots=%zu\n", (size_t)ML.l);
+#ifdef MLS_DEBUG
+	m_stats_print (fp);
+#endif
+	fprintf (fp, "%-6s  %-10s  %-5s %-8s %-8s %s\n", "Idx", "Handle",
+		 "Type", "Len", "Cap", "Data");
+	for (int idx = 0; idx < ML.l; idx++) {
+		lst_t l = lst (&ML, idx);
+		if (l->data && l->free_hdl != NOHDL) {
+			int h = (int)((unsigned int)idx) |
+				((int)(l->uaf_protection) << 24);
+			fprintf (fp, "%-6d  0x%08X  0x%02X %-8zu %-8zu %p\n",
+				 idx, h, l->free_hdl, l->l, l->max,
+				 (void *)l->data);
+		}
+	}
+	MLS_MASTER_UNLOCK ();
+}
+
+int m_debug_owner_line (int m)
+{
+	if (!DEB || !m)
+		return -1;
+	int h = REAL_HDL (m);
+	if (h <= 0)
+		return -1;
+	lst_t dl = lock_handle (DEB, 0);
+	int ret = -1;
+	if ((size_t)h < dl->l) {
+		lst_owner *o = (lst_owner *)lst (dl, (size_t)h);
+		if (o->allocated == 42)
+			ret = o->ln;
+	}
+	unlock_handle (dl);
+	return ret;
+}
+
+int m_debug_owner_freed (int m)
+{
+	if (!DEB || !m)
+		return 0;
+	int h = REAL_HDL (m);
+	if (h <= 0)
+		return 0;
+	lst_t dl = lock_handle (DEB, 0);
+	int ret = 0;
+	if ((size_t)h < dl->l) {
+		lst_owner *o = (lst_owner *)lst (dl, (size_t)h);
+		ret = o->allocated == 42 && o->freed;
+	}
+	unlock_handle (dl);
+	return ret;
+}
+
 /**
  * Initializes the core MLS system: master handle list + free list only.
  * Ext state (const-string map, free-handler table) is set up separately by
@@ -1203,8 +1569,9 @@ int m_base_init ()
 #ifdef MLS_DEBUG
 	stats_reset ();
 #endif
-	srand ((unsigned int)time (NULL));
-	UAF_PROTECTION = rand () & 0x7f;
+	/* Seed the UAF tag without touching the application's rand() state. */
+	UAF_PROTECTION =
+		(int)(((uintptr_t)&ML ^ (uintptr_t)time (NULL))) & 0x7f;
 
 	lst_create (&ML, 100, sizeof (struct ls_st));
 	lst_t lp = lst (&ML, lst_new (&ML, 1));
@@ -1212,6 +1579,11 @@ int m_base_init ()
 	MLS_MASTER_UNLOCK ();
 
 	FH = m_alloc (10, sizeof (void *), 0);
+#ifdef MLS_DEBUG
+	DEB = m_create (100, sizeof (lst_owner));
+	mls_on_free = debug_on_free;
+	atexit (exit_error);
+#endif
 	return 0;
 }
 
@@ -1223,6 +1595,9 @@ void m_base_destruct ()
 {
 	int idx;
 	lst_t d;
+#ifdef MLS_DEBUG
+	_mlsdb_teardown ();
+#endif
 	MLS_MASTER_LOCK ();
 	if (!ML.data)
 		ERR ("Not Init.");

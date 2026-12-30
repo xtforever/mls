@@ -10,6 +10,24 @@
 /* how man strings before forced exit(122) to prevent OOM Killer */
 #define CONSTSTR_MAX 9000
 
+/*
+ * String handle contract (s_* API only; generic m_* stays strict):
+ *
+ *   h == 0  means the empty string "". Read-only functions (A) behave as if
+ *           given "", never allocate and never write. Mutating/creating
+ *           functions (B) allocate a fresh handle when h/dest == 0 and return
+ *           it, so the caller must use the return value:  h = s_app(h, ...).
+ *   h <  0  is an error: sets mls_errno = MLS_EINVAL. Functions returning a
+ *           handle return 0, predicates return 0/1 as documented, comparisons
+ *           return 0, index lookups return -1.
+ *   h >  0  invalid/freed handles remain loud (slot/UAF check as before).
+ *
+ * Exceptions without a handle return value:
+ *   s_clear(0) is a no-op; s_readln(0, fp) returns EOF (buf must be valid).
+ * Generic m_* functions (m_buf, m_str, m_len, m_slice, ...) keep their old
+ * semantics: m_buf(0) == NULL, m_str(0) == "", m_slice(..., 0, ...) returns 0.
+ */
+
 int s_new (void);
 void s_free (int h);
 int s_dup (const char *s);

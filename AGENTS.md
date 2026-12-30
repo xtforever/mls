@@ -72,7 +72,10 @@ python3 score.py --selftest   # eingebauter Selbsttest
 
 ### Harte Regeln
 
-- Handles sind `> 0`; prüfen mit `if (h > 0)`. `m_init()` am Start,
+- Handles sind `> 0`; prüfen mit `if (h > 0)`. Ausnahme **nur** `s_*`-String-API
+  (`m_tool.h`/`m_extra.h`): `0` = leerer String; Mutierer allokieren bei `0` neu
+  (`h = s_app(h, ...)`, `h = s_trim(h)`), `h < 0` = Fehler (`mls_errno`).
+  Generisches `m_*` bleibt strikt (`m_buf(0) == NULL`). `m_init()` am Start,
   `m_destruct()` am Ende.
 - `m_wrap*`/`MFREE_NOALLOC`: MLS gibt nie Speicher des Aufrufers frei.
 - `s_cstr`/`s_ccstr`: Länge **inklusive** Null-Byte; für Längen `s_strlen()` nutzen.

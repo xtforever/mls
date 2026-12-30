@@ -13,8 +13,8 @@
 /* One global recursive reader/writer lock, held for the whole duration of
    every handle operation. There are no per-handle locks anymore; see
    docs/guide/thread-safety.md. ml_lock_init() is idempotent (pthread_once)
-   and is called once from m_base_init(); mls_master_lock() keeps an atomic
-   fallback for calls before init. */
+   and is called once from m_base_init(); mls_master_lock() also calls it so
+   early calls before init are safe. */
 void ml_lock_init (void);
 void mls_master_lock (int write);
 void mls_master_unlock (void);
@@ -93,5 +93,13 @@ lst_t lock_handle_safe (int m, int write);
 void unlock_handle (lst_t lp);
 
 int new_list (const char *buf, size_t len, size_t max, size_t w, int hdl);
+
+/* Debug layer owned by mls_base.c; used by the optional mls_ext wrappers. */
+void _mlsdb_caller (const char *me, int ln, const char *fn, const char *fun,
+		    int args, int handle, int index, const void *data);
+int _mlsdb_active (void);
+void _mlsdb_mark_freed (int realhdl);
+void _debug_create_list (int m_uaf, const char *dfunc, int ln, const char *fn,
+			 const char *fun);
 
 #endif

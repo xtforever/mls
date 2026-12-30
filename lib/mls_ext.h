@@ -17,32 +17,6 @@ void m_destruct ();
 */
 int m_reg_freefn (free_fn_t free_fn);
 
-/* Block-scoped auto-free handle type: `tmls h = ...;` declares h and frees it
-   when its block is left. Plain `int` handles are NOT auto-freed and must be
-   freed with m_free().
-   Always initialize it (`tmls h = ...;`): an uninitialized tmls holds garbage
-   and is passed to m_free on scope exit.
-   In debug builds the cleanup routes through the _m_free() wrapper so the free
-   is recorded in the debug list; the recorded site is the cleanup itself (this
-   header), since a cleanup attribute cannot capture the caller's line. On
-   compilers without __attribute__((cleanup)) (MSVC) tmls degrades to plain int
-   and manual m_free() is required. */
-#if defined(MLS_DEBUG) && !defined(MLS_DEBUG_DISABLE)
-int _m_free (int ln, const char *fn, const char *fun, int m);
-static inline void m_free_cleanup (int *hp)
-{
-	_m_free (__LINE__, __FILE__, __FUNCTION__, *hp);
-}
-#else
-static inline void m_free_cleanup (int *hp) { m_free (*hp); }
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#define tmls int __attribute__ ((cleanup (m_free_cleanup)))
-#else
-#define tmls int
-#endif
-
 int m_is_freed (int h);
 int m_is_valid (int h);
 int m_free_hdl (int h);
@@ -53,20 +27,6 @@ int m_new (int m, size_t n);
 int m_new_safe (int m, size_t n);
 void *m_add (int m);
 void *m_add_safe (int m);
-
-size_t m_count_allocated (void);
-size_t m_total_bytes (void);
-size_t m_peak_handles (void);
-void m_debug_print (FILE *fp);
-
-/* Debug introspection (returns -1/0 in non-debug builds).
- *
- * m_debug_owner_line() returns the stored creation line of a handle; it is
- * never negative.  m_debug_owner_freed() reports the lifecycle flag.  These
- * exist so tests can verify that a negative line number passed to a debug
- * wrapper does not clobber the recorded debug information. */
-int m_debug_owner_line (int m);
-int m_debug_owner_freed (int m);
 
 size_t m_bufsize (int m);
 int m_read (int h, size_t p, void **data, size_t n);
@@ -84,15 +44,10 @@ char *m_str (int m);
 
 int _m_init ();
 void _m_destruct ();
-int _m_create (int ln, const char *fn, const char *fun, size_t n, size_t w);
-int _m_alloc (int ln, const char *fn, const char *fun, size_t n, size_t w,
-	      uint8_t hfree);
-int _m_free (int ln, const char *fn, const char *fun, int m);
-void *_mls (int ln, const char *fn, const char *fun, int h, size_t i);
-int _m_put (int ln, const char *fn, const char *fun, int h, const void *d);
-int _m_next (int ln, const char *fn, const char *fun, int h, int *i, void *d);
+int _m_dub (int ln, const char *fn, const char *fun, int m);
+int _m_slice (int ln, const char *fn, const char *fun, int dest, int offs,
+	      int m, int a, int b);
 void _m_clear (int ln, const char *fn, const char *fun, int h);
-void *_m_buf (int ln, const char *fn, const char *fun, int m);
 int _m_wrapcstr (int ln, const char *fn, const char *fun, char *s);
 int _m_wrapints (int ln, const char *fn, const char *fun, int *list, int nelem);
 int _m_wrapstrings (int ln, const char *fn, const char *fun, char **list,
@@ -165,15 +120,10 @@ int m_wrapstrhandles (const char **list, int nelem);
 #if defined(MLS_DEBUG) && !defined(MLS_DEBUG_DISABLE)
 #define m_init() _m_init ()
 #define m_destruct() _m_destruct ()
-#define mls(m, i) _mls (__LINE__, __FILE__, __FUNCTION__, (m), (i))
-#define m_create(n, w) _m_create (__LINE__, __FILE__, __FUNCTION__, (n), (w))
-#define m_alloc(n, w, h)                                                       \
-	_m_alloc (__LINE__, __FILE__, __FUNCTION__, (n), (w), (h))
-#define m_free(m) _m_free (__LINE__, __FILE__, __FUNCTION__, (m))
-#define m_buf(m) _m_buf (__LINE__, __FILE__, __FUNCTION__, (m))
-#define m_put(m, d) _m_put (__LINE__, __FILE__, __FUNCTION__, (m), (d))
-#define m_next(m, i, d)                                                        \
-	_m_next (__LINE__, __FILE__, __FUNCTION__, (m), (i), (d))
+#define m_dub(m) _m_dub (__LINE__, __FILE__, __FUNCTION__, (m))
+#define m_slice(dest, offs, m, a, b)                                           \
+	_m_slice (__LINE__, __FILE__, __FUNCTION__, (dest), (offs), (m), (a),  \
+		  (b))
 #define m_clear(m) _m_clear (__LINE__, __FILE__, __FUNCTION__, (m))
 
 #define m_wrapcstr(s) _m_wrapcstr (__LINE__, __FILE__, __FUNCTION__, (s))

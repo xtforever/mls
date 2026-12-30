@@ -290,37 +290,6 @@
 <p>Destroys the core MLS system: frees all remaining handle data and the<br>master list. Does not touch ext state.</p>
 </section><hr>
 <h2 id="mls_ext.c">File: <code>mls_ext.c</code></h2>
-<section id="_mlsdb_caller">
-<h3>_mlsdb_caller</h3>
-<pre><code>static void _mlsdb_caller(const char *me, int ln, const char *fn,
-			   const char *fun, int args, int handle, int index,
-			   const void *data)</code></pre>
-<p>Records caller information for the current MLS operation.<br>Used by debug wrappers to provide context for error messages.<br><br>4:data).</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>me The name of the function being wrapped.</code></li><li><code>ln The line number of the call.</code></li><li><code>fn The filename of the call.</code></li><li><code>fun The function name of the caller.</code></li><li><code>args Bitmask indicating which arguments are valid (1:handle, 2:index,</code></li><li><code>handle The MLS handle involved in the operation.</code></li><li><code>index The index involved in the operation.</code></li><li><code>data Pointer to data involved in the operation.</code></li></ul></div>
-</section><hr>
-<section id="perr">
-<h3>perr</h3>
-<pre><code>static void perr(const char *format, ...)</code></pre>
-<p>Prints a formatted error message to stderr, followed by a newline.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>format The format string.</code></li></ul></div>
-</section><hr>
-<section id="_mlsdb_check_handle">
-<h3>_mlsdb_check_handle</h3>
-<pre><code>static int _mlsdb_check_handle()</code></pre>
-<p>Validates the handle stored in the current debug info.<br>Prints detailed information about the handle's state and allocation source.</p>
-<p class="returns">Returns: <code>0 if the handle is valid, -1 otherwise.</code></p>
-</section><hr>
-<section id="_mlsdb_check_index">
-<h3>_mlsdb_check_index</h3>
-<pre><code>static int _mlsdb_check_index()</code></pre>
-<p>Validates the index stored in the current debug info against its handle.<br>Prints an error message if the index is out of bounds.</p>
-<p class="returns">Returns: <code>0 if the index is valid, -1 otherwise.</code></p>
-</section><hr>
-<section id="exit_error">
-<h3>exit_error</h3>
-<pre><code>void exit_error()</code></pre>
-<p>Performs a post-mortem analysis of the last recorded MLS operation.<br>Registered as an atexit handler. Only runs if an error was detected.</p>
-</section><hr>
 <section id="free_strings_wrap">
 <h3>free_strings_wrap</h3>
 <pre><code>static void free_strings_wrap(int h)</code></pre>
@@ -488,9 +457,9 @@
 <section id="m_slice">
 <h3>m_slice</h3>
 <pre><code>int m_slice(int dest, int offs, int m, int a, int b)</code></pre>
-<p>TODO<br>Extracts a sub-range of elements from one list and appends or writes them<br>into another. Supports negative indices (relative to end of list).</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>dest The destination handle. If <= 0, a new handle is created.</code></li><li><code>offs The offset in the destination list to start writing.</code></li><li><code>m The source handle.</code></li><li><code>a The starting index in the source list.</code></li><li><code>b The ending index in the source list (inclusive).</code></li></ul></div>
-<p class="returns">Returns: <code>The destination handle.</code></p>
+<p>TODO<br>Extracts a sub-range of elements from one list and appends or writes them<br>into another. Supports negative indices (relative to end of list).<br><br>s_slice() turns that into a new empty string handle).</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>dest The destination handle. If <= 0, a new handle is created.</code></li><li><code>offs The offset in the destination list to start writing.</code></li><li><code>m The source handle. If <= 0, returns 0 (empty/invalid source;</code></li><li><code>a The starting index in the source list.</code></li><li><code>b The ending index in the source list (inclusive).</code></li></ul></div>
+<p class="returns">Returns: <code>The destination handle, or 0 if m <= 0.</code></p>
 </section><hr>
 <section id="m_remove">
 <h3>m_remove</h3>
@@ -650,110 +619,22 @@
 <div class="params"><strong>Parameters:</strong><ul><li><code>buf The handle of the sorted list.</code></li><li><code>key The integer to search for.</code></li></ul></div>
 <p class="returns">Returns: <code>The index of the integer, or -1 if not found.</code></p>
 </section><hr>
-<section id="m_count_allocated">
-<h3>m_count_allocated</h3>
-<pre><code>size_t m_count_allocated(void)</code></pre>
-<p>Returns the number of currently active (allocated, unfreed) handles.<br>Excludes slot 0 (the internal free list).</p>
-<p class="returns">Returns: <code>The count of active handles.</code></p>
-</section><hr>
-<section id="m_total_bytes">
-<h3>m_total_bytes</h3>
-<pre><code>size_t m_total_bytes(void)</code></pre>
-<p>Returns the total number of bytes allocated across all active<br>handles. Sums (capacity x width) for handles that own their memory<br>(no MFREE_NOALLOC).</p>
-<p class="returns">Returns: <code>The total allocated bytes.</code></p>
-</section><hr>
-<section id="m_peak_handles">
-<h3>m_peak_handles</h3>
-<pre><code>size_t m_peak_handles(void)</code></pre>
-<p>Returns the total number of handle slots in the master list.<br>Since slots are never removed, this equals the peak slot count.</p>
-<p class="returns">Returns: <code>The slot count.</code></p>
-</section><hr>
-<section id="m_debug_print">
-<h3>m_debug_print</h3>
-<pre><code>void m_debug_print(FILE *fp)</code></pre>
-<p>Prints a tabular dump of all active handles to the given stream.<br>Useful for debugging leaks and understanding handle state.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>fp The output FILE stream (stderr if NULL).</code></li></ul></div>
-</section><hr>
-<section id="m_debug_owner_line">
-<h3>m_debug_owner_line</h3>
-<pre><code>int m_debug_owner_line(int m)</code></pre>
-<p>Returns the stored creation line of a handle.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle.</code></li></ul></div>
-<p class="returns">Returns: <code>The line number (never negative), or -1 if unknown/not tracked.</code></p>
-</section><hr>
-<section id="m_debug_owner_freed">
-<h3>m_debug_owner_freed</h3>
-<pre><code>int m_debug_owner_freed(int m)</code></pre>
-<p>Returns the lifecycle flag of a handle.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle.</code></li></ul></div>
-<p class="returns">Returns: <code>1 if the handle is marked freed, 0 if it is live/unknown.</code></p>
-</section><hr>
-<section id="debug_on_free">
-<h3>debug_on_free</h3>
-<pre><code>static void debug_on_free(int realhdl)</code></pre>
-<p>Internal debug version of m_init.<br>Initializes the master list and the debug ownership list.<br><br>/<br>/* Called from mls_base's m_free() for every released handle. Marks the<br>handle freed in the debug list when it was freed inside library code<br>(list_free/tbl_free freeing owned values), so _m_destruct() does not<br>report false positives.</p>
+<section id="_m_init">
+<h3>_m_init</h3>
+<pre><code>int _m_init()</code></pre>
+<p>Internal debug version of m_init.<br>Initializes the master list and the debug ownership list (the latter is<br>created inside m_base_init()).</p>
 <p class="returns">Returns: <code>0 on success, 1 if already initialized.</code></p>
 </section><hr>
 <section id="_m_destruct">
 <h3>_m_destruct</h3>
 <pre><code>void _m_destruct()</code></pre>
-<p>Internal debug version of m_destruct.<br>Checks for leaked lists and destroys all resources.</p>
-</section><hr>
-<section id="_m_alloc">
-<h3>_m_alloc</h3>
-<pre><code>int _m_alloc(int ln, const char *fn, const char *fun, size_t n, size_t w,
-	      uint8_t hfree)</code></pre>
-<p>Internal debug version of m_alloc.<br>Records caller information and allocation source.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>n Initial maximum elements.</code></li><li><code>w Element width.</code></li></ul></div>
-<p class="returns">Returns: <code>The new handle.</code></p>
-</section><hr>
-<section id="_m_free">
-<h3>_m_free</h3>
-<pre><code>int _m_free(int ln, const char *fn, const char *fun, int m)</code></pre>
-<p>Internal debug version of m_free.<br>Records caller information and marks the list as freed in the debug<br>tracker.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>m The handle to free.</code></li></ul></div>
-<p class="returns">Returns: <code>0.</code></p>
-</section><hr>
-<section id="_mls">
-<h3>_mls</h3>
-<pre><code>void * _mls(int ln, const char *fn, const char *fun, int h, size_t i)</code></pre>
-<p>Internal debug version of mls.<br>Records caller information and bounds checks the access.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>h The handle.</code></li><li><code>i The index.</code></li></ul></div>
-<p class="returns">Returns: <code>A pointer to the element.</code></p>
-</section><hr>
-<section id="_m_put">
-<h3>_m_put</h3>
-<pre><code>int _m_put(int ln, const char *fn, const char *fun, int h, const void *d)</code></pre>
-<p>Internal debug version of m_put.<br>Records caller information.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>h The handle.</code></li><li><code>d Pointer to the element data.</code></li></ul></div>
-<p class="returns">Returns: <code>The index of the appended element.</code></p>
-</section><hr>
-<section id="_m_next">
-<h3>_m_next</h3>
-<pre><code>int _m_next(int ln, const char *fn, const char *fun, int h, int *i, void *d)</code></pre>
-<p>Internal debug version of m_next.<br>Records caller information.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>h The handle.</code></li><li><code>i Pointer to the current index.</code></li><li><code>d Pointer to store the address of the next element.</code></li></ul></div>
-<p class="returns">Returns: <code>1 if an element was found, 0 otherwise.</code></p>
+<p>Internal debug version of m_destruct.<br>Marks interned constant strings as library-owned, then destroys everything<br>(the base destructor performs the leak check and frees the debug list).</p>
 </section><hr>
 <section id="_m_clear">
 <h3>_m_clear</h3>
 <pre><code>void _m_clear(int ln, const char *fn, const char *fun, int h)</code></pre>
 <p>Internal debug version of m_clear.<br>Records caller information.</p>
 <div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>h The handle.</code></li></ul></div>
-</section><hr>
-<section id="_m_buf">
-<h3>_m_buf</h3>
-<pre><code>void * _m_buf(int ln, const char *fn, const char *fun, int m)</code></pre>
-<p>Internal debug version of m_buf.<br>Records caller information.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>m The handle.</code></li></ul></div>
-<p class="returns">Returns: <code>A pointer to the data buffer.</code></p>
-</section><hr>
-<section id="_m_create">
-<h3>_m_create</h3>
-<pre><code>int _m_create(int ln, const char *fn, const char *fun, size_t n, size_t w)</code></pre>
-<p>Internal debug version of m_create.<br>Records caller information and allocation source.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>ln Caller line number.</code></li><li><code>fn Caller filename.</code></li><li><code>fun Caller function name.</code></li><li><code>n Initial maximum elements.</code></li><li><code>w Element width.</code></li><li><code>hfree The free handler ID.</code></li></ul></div>
-<p class="returns">Returns: <code>The new handle.</code></p>
 </section><hr>
 <h2 id="m_tool.c">File: <code>m_tool.c</code></h2>
 <section id="m_regex">
@@ -823,15 +704,15 @@
 <section id="s_app">
 <h3>s_app</h3>
 <pre><code>int s_app(int m, ...)</code></pre>
-<p>Appends one or more C-style strings to a string buffer.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle of the string buffer. If <= 0, a new one is allocated.</code></li><li><code>... Variable list of C-style strings, terminated by NULL.</code></li></ul></div>
+<p>Appends one or more C-style strings to a string buffer.<br><br>an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle of the string buffer. If 0, a new one is allocated; <0 is</code></li><li><code>... Variable list of C-style strings, terminated by NULL.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="vas_printf">
 <h3>vas_printf</h3>
 <pre><code>int vas_printf(int m, int p, const char *format, va_list ap)</code></pre>
-<p>Formatted append to a string buffer using a va_list.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle of the string buffer. If <= 0, a new one is allocated.</code></li><li><code>p The position to start writing. If < 0 or > length, it appends.</code></li><li><code>format The format string.</code></li><li><code>ap The va_list of arguments.</code></li></ul></div>
+<p>Formatted append to a string buffer using a va_list.<br><br>an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>m The handle of the string buffer. If 0, a new one is allocated; <0 is</code></li><li><code>p The position to start writing. If < 0 or > length, it appends.</code></li><li><code>format The format string.</code></li><li><code>ap The va_list of arguments.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_printf">
@@ -962,22 +843,22 @@
 <section id="s_cat">
 <h3>s_cat</h3>
 <pre><code>int s_cat(int h, const char *src)</code></pre>
-<p>Concatenates a C-style string to a string buffer.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If <= 0, a new one is allocated.</code></li><li><code>src The C-style string to concatenate.</code></li></ul></div>
+<p>Concatenates a C-style string to a string buffer.<br><br>an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If 0, a new one is allocated; <0 is</code></li><li><code>src The C-style string to concatenate.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_mcat">
 <h3>s_mcat</h3>
 <pre><code>int s_mcat(int h, int src)</code></pre>
-<p>Concatenates the content of a string buffer to a string buffer.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If <= 0, a new one is allocated.</code></li><li><code>src The handle of the string buffer to concatenate.</code></li></ul></div>
+<p>Concatenates the content of a string buffer to a string buffer.<br><br>an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If 0, a new one is allocated; <0 is</code></li><li><code>src The handle of the string buffer to concatenate.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_ncat">
 <h3>s_ncat</h3>
 <pre><code>int s_ncat(int h, const char *src, int n)</code></pre>
-<p>Concatenates up to n characters of a C-style string to a string buffer.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If <= 0, a new one is allocated.</code></li><li><code>src The C-style string to concatenate.</code></li><li><code>n Maximum number of characters to concatenate.</code></li></ul></div>
+<p>Concatenates up to n characters of a C-style string to a string buffer.<br><br>an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>h The handle of the string buffer. If 0, a new one is allocated; <0 is</code></li><li><code>src The C-style string to concatenate.</code></li><li><code>n Maximum number of characters to concatenate.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_sub">
@@ -1144,15 +1025,15 @@
 <section id="s_strcpy_c">
 <h3>s_strcpy_c</h3>
 <pre><code>int s_strcpy_c(int out, const char *s)</code></pre>
-<p>Copies a C-style string into an existing string buffer.<br><br>allocated.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>out Handle of the destination string buffer. If <= 0, a new one is</code></li><li><code>s The C-style string.</code></li></ul></div>
+<p>Copies a C-style string into an existing string buffer.<br><br>allocated; <0 is an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>out Handle of the destination string buffer. If 0, a new one is</code></li><li><code>s The C-style string.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_strcpy">
 <h3>s_strcpy</h3>
 <pre><code>int s_strcpy(int out, int in)</code></pre>
-<p>Copies a MLS-style string into an string buffer.<br><br>allocated.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>out Handle of the destination string buffer. If <= 0, a new one is</code></li><li><code>s The MLS-style string.</code></li></ul></div>
+<p>Copies a MLS-style string into an string buffer.<br><br>allocated; <0 is an error.</p>
+<div class="params"><strong>Parameters:</strong><ul><li><code>out Handle of the destination string buffer. If 0, a new one is</code></li><li><code>s The MLS-style string.</code></li></ul></div>
 <p class="returns">Returns: <code>The handle of the string buffer.</code></p>
 </section><hr>
 <section id="s_puts">
@@ -1250,7 +1131,7 @@
 <h3>m_strncpy</h3>
 <pre><code>int m_strncpy(int dst, int src, int max)</code></pre>
 <p>Copies a string from one handle to another with a maximum length.</p>
-<div class="params"><strong>Parameters:</strong><ul><li><code>dst Destination handle. If <= 0, a new one is allocated.</code></li><li><code>src Source handle.</code></li><li><code>max Maximum number of characters to copy.</code></li></ul></div>
+<div class="params"><strong>Parameters:</strong><ul><li><code>dst Destination handle. If 0, a new one is allocated; <0 is an error.</code></li><li><code>src Source handle.</code></li><li><code>max Maximum number of characters to copy.</code></li></ul></div>
 <p class="returns">Returns: <code>The destination handle.</code></p>
 </section><hr>
 <section id="element_copy">
@@ -1544,9 +1425,9 @@
 <section id="s_to_long">
 <h3>s_to_long</h3>
 <pre><code>long s_to_long(int h)</code></pre>
-<p>Converts a string to a long integer.</p>
+<p>Converts a string to a long integer.<br><br>(<0 sets mls_errno).</p>
 <div class="params"><strong>Parameters:</strong><ul><li><code>h The string handle.</code></li></ul></div>
-<p class="returns">Returns: <code>The long value of the string, or 0 if string is empty or invalid.</code></p>
+<p class="returns">Returns: <code>The long value of the string, or 0 if empty (handle 0 = "") or error</code></p>
 </section><hr>
 <section id="s_trim_left_c">
 <h3>s_trim_left_c</h3>

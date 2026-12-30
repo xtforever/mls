@@ -73,7 +73,7 @@ extern "C" {
 #define WARN(n, a...) deb_warn (__LINE__, __FILE__, __FUNCTION__, n, ##a)
 #define TRACE(l, n, a...)                                                      \
 	do {                                                                   \
-		if (((l) & trace_level) != 0)                                  \
+		if (((l)&trace_level) != 0)                                    \
 			deb_trace (l, __LINE__, __FILE__, __FUNCTION__, n,     \
 				   ##a);                                       \
 	} while (0)
@@ -119,6 +119,14 @@ struct mls_stats_st {
 void m_stats (struct mls_stats_st *out);
 void m_stats_reset (void);
 void m_stats_print (FILE *fp);
+
+/* Debug introspection helpers (built into the base library). */
+size_t m_count_allocated (void);
+size_t m_total_bytes (void);
+size_t m_peak_handles (void);
+void m_debug_print (FILE *fp);
+int m_debug_owner_line (int m);
+int m_debug_owner_freed (int m);
 
 extern MLS_THREAD_LOCAL int mls_errno;
 extern MLS_THREAD_LOCAL const char *mls_errfunc;
@@ -167,6 +175,41 @@ size_t m_width (int m);
 void m_resize (int m, size_t new_size);
 int m_resize_safe (int m, size_t new_size);
 void *m_peek (int m, size_t i);
+
+/* Debug wrapper entry points (implemented in mls_base.c with -DMLS_DEBUG). */
+int _m_alloc (int ln, const char *fn, const char *fun, size_t n, size_t w,
+	      uint8_t hfree);
+int _m_create (int ln, const char *fn, const char *fun, size_t n, size_t w);
+int _m_free (int ln, const char *fn, const char *fun, int m);
+void *_mls (int ln, const char *fn, const char *fun, int h, size_t i);
+int _m_put (int ln, const char *fn, const char *fun, int h, const void *d);
+int _m_next (int ln, const char *fn, const char *fun, int h, int *i, void *d);
+void *_m_buf (int ln, const char *fn, const char *fun, int m);
+
+/* Block-scoped auto-free handle type: `tmls h = ...;` declares h and frees it
+   when its block is left. Plain `int` handles are NOT auto-freed and must be
+   freed with m_free().
+   Always initialize it (`tmls h = ...;`): an uninitialized tmls holds garbage
+   and is passed to m_free on scope exit.
+   In debug builds the cleanup routes through the _m_free() wrapper so the free
+   is recorded in the debug list; the recorded site is the cleanup itself (this
+   header), since a cleanup attribute cannot capture the caller's line. On
+   compilers without __attribute__((cleanup)) (MSVC) tmls degrades to plain int
+   and manual m_free() is required. */
+#if defined(MLS_DEBUG) && !defined(MLS_DEBUG_DISABLE)
+static inline void m_free_cleanup (int *hp)
+{
+	_m_free (__LINE__, __FILE__, __FUNCTION__, *hp);
+}
+#else
+static inline void m_free_cleanup (int *hp) { m_free (*hp); }
+#endif
+
+#if defined(__GNUC__) || defined(__clang__)
+#define tmls int __attribute__ ((cleanup (m_free_cleanup)))
+#else
+#define tmls int
+#endif
 
 #define m_foreach(lst, index, ptr) for (index = -1; m_next (lst, &index, &ptr);)
 #define STR(x, i) (*(char **)mls ((x), (i)))
@@ -287,6 +330,18 @@ static inline int m_setlen_try (int m, size_t len)
 	})
 
 #define MSTR(x) ((char *)mls (x, 0))
+
+#if defined(MLS_DEBUG) && !defined(MLS_DEBUG_DISABLE)
+#define mls(m, i) _mls (__LINE__, __FILE__, __FUNCTION__, (m), (i))
+#define m_create(n, w) _m_create (__LINE__, __FILE__, __FUNCTION__, (n), (w))
+#define m_alloc(n, w, h)                                                       \
+	_m_alloc (__LINE__, __FILE__, __FUNCTION__, (n), (w), (h))
+#define m_free(m) _m_free (__LINE__, __FILE__, __FUNCTION__, (m))
+#define m_buf(m) _m_buf (__LINE__, __FILE__, __FUNCTION__, (m))
+#define m_put(m, d) _m_put (__LINE__, __FILE__, __FUNCTION__, (m), (d))
+#define m_next(m, i, d)                                                        \
+	_m_next (__LINE__, __FILE__, __FUNCTION__, (m), (i), (d))
+#endif
 
 #ifdef __plusplus
 }

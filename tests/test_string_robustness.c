@@ -1,3 +1,4 @@
+#include "m_extra.h"
 #include "m_tool.h"
 #include "mls.h"
 #include <setjmp.h>
@@ -11,18 +12,104 @@ SUITE (string_robustness_suite);
 /* Edge Case: Handle 0 */
 TEST test_handle_zero (void)
 {
-	/* Many s_ functions should handle h=0 gracefully by returning 0, a new
-	 * handle, or -1 */
+	/* Handle 0 means the empty string. */
 	ASSERT_EQ (0, s_strlen (0));
 	ASSERT_EQ (1, s_isempty (0));
+	ASSERT_EQ (0, s_cmp (0, 0));
+	ASSERT_EQ (1, s_has_prefix (0, ""));
+	ASSERT_EQ (1, s_has_suffix (0, ""));
+	ASSERT_EQ (0, s_has_prefix (0, "a"));
+	ASSERT_EQ (0, s_has_suffix (0, "a"));
+	ASSERT_EQ (-1, s_find (0, "x"));
+	ASSERT_EQ (-1, s_chr (0, 'x', 0));
 
+	int empty = s_dup ("");
+	ASSERT_EQ (0, s_cmp (0, empty));
+	ASSERT_EQ (0, s_cmp (empty, 0));
+	ASSERT_EQ (0, s_casecmp (0, empty));
+	ASSERT_EQ (0, s_secure_cmp (0, 0));
+	ASSERT_EQ (0, s_secure_cmp (0, empty));
+	int one = s_dup ("a");
+	ASSERT (s_cmp (0, one) < 0);
+	ASSERT_EQ (1, s_secure_cmp (0, one));
+	s_free (empty);
+	s_free (one);
+
+	/* Mutating/creating functions allocate on 0 and return the handle. */
 	int h = s_clone (0);
-	ASSERT (h == 0); /* s_clone of 0 returns 0 */
-
-	h = s_sub (0, 0, 10);
-	ASSERT (h > 0); /* s_sub of 0 returns a new empty string */
+	ASSERT (h > 0);
 	ASSERT_EQ (0, s_strlen (h));
 	s_free (h);
+
+	h = s_app (0, "a", NULL);
+	ASSERT_EQ (1, s_strlen (h));
+	ASSERT_STR_EQ ("a", m_str (h));
+	s_free (h);
+
+	h = s_app1 (0, "b");
+	ASSERT_STR_EQ ("b", m_str (h));
+	s_free (h);
+
+	h = s_cat (0, "c");
+	ASSERT_STR_EQ ("c", m_str (h));
+	s_free (h);
+
+	h = s_sub (0, 0, 10);
+	ASSERT (h > 0);
+	ASSERT_EQ (0, s_strlen (h));
+	s_free (h);
+
+	h = s_trim (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_lower (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_upper (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_reverse (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_replace_c (0, "a", "b");
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_resize (0, 3);
+	ASSERT (h > 0 && m_len (h) == 4);
+	s_free (h);
+
+	h = s_slice (0, 0, 0, 0, -1);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	int dest = s_dup ("xxx");
+	ASSERT_EQ (dest, s_slice (dest, 0, 0, 0, -1));
+	ASSERT_EQ (0, s_strlen (dest));
+	s_free (dest);
+
+	/* Separator 0 means empty separator. */
+	int list = m_alloc (2, sizeof (int), MFREE_EACH);
+	int a = s_dup ("a");
+	int b = s_dup ("b");
+	m_put (list, &a);
+	m_put (list, &b);
+	int joined = s_implode (0, list, 0);
+	ASSERT_STR_EQ ("ab", m_str (joined));
+	s_free (joined);
+	m_free (list);
+
+	/* Negative handles stay errors. */
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_strlen (-1));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_clone (-1));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_trim (-1));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_has_prefix (-1, ""));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
 
 	h = s_dup (NULL);
 	ASSERT (h > 0);

@@ -2,6 +2,20 @@
 
 A **string handle** is an `int` returned by `s_new()` or `m_alloc(..., 1, ...)` — a dynamic, null-terminated byte buffer (width=1).
 
+## Handle 0 Contract
+
+For all `s_*` functions in `m_tool.h` and `m_extra.h`:
+
+- `h == 0` means the empty string `""`. Read-only functions behave as if given
+  `""` (no allocation, no writes). Mutating/creating functions allocate a new
+  handle and return it: `h = s_app(h, ...)`, `h = s_trim(h)`.
+- `h < 0` is an error and sets `mls_errno = MLS_EINVAL`.
+- `h > 0` invalid/freed handles remain loud (slot/UAF check).
+- Exceptions without a handle result: `s_clear(0)` is a no-op and
+  `s_readln(0, fp)` returns `EOF`.
+- Generic `m_*` functions are unchanged (`m_buf(0) == NULL`,
+  `m_str(0) == ""`).
+
 ## Lifecycle
 
 | Function | Description |
@@ -18,7 +32,7 @@ A **string handle** is an `int` returned by `s_new()` or `m_alloc(..., 1, ...)` 
 | Function | Description |
 |---|---|
 | `s_strlen(int h)` | Logical length (excluding trailing nulls) |
-| `s_isempty(int h)` | 1 if empty or invalid |
+| `s_isempty(int h)` | 1 if empty (handle 0 counts as empty) |
 | `s_lastchar(int h)` | Last non-null char, or 0 |
 | `s_hash(int h)` | djb2 hash of content |
 

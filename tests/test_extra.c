@@ -133,9 +133,49 @@ TEST test_s_secure_cmp (void)
 	int c = s_dup ("wrong");
 	ASSERT_EQ (0, s_secure_cmp (a, b));
 	ASSERT_EQ (1, s_secure_cmp (a, c));
+	/* 0 == empty string */
+	int e = s_dup ("");
+	ASSERT_EQ (0, s_secure_cmp (0, 0));
+	ASSERT_EQ (0, s_secure_cmp (0, e));
+	ASSERT_EQ (0, s_secure_cmp (e, 0));
+	ASSERT_EQ (1, s_secure_cmp (0, a));
+	s_free (e);
 	s_free (a);
 	s_free (b);
 	s_free (c);
+	PASS ();
+}
+
+TEST test_extra_zero (void)
+{
+	/* read-only extras treat 0 as empty */
+	ASSERT_EQ (0, s_casecmp (0, 0));
+	ASSERT_EQ (0, s_ncasecmp (0, 0, 5));
+	ASSERT_EQ (0L, s_to_long (0));
+	ASSERT_EQ (0, s_is_numeric (0));
+	ASSERT_EQ (0, s_is_alpha (0));
+
+	/* mutating/creating extras allocate on 0 */
+	int h = s_reverse (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+	h = s_pad_left (0, 3, '*');
+	ASSERT_STR_EQ ("***", m_str (h));
+	s_free (h);
+	h = s_pad_right (0, 3, '-');
+	ASSERT_STR_EQ ("---", m_str (h));
+	s_free (h);
+	h = s_base64_decode (0);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	s_free (h);
+
+	/* negative handles stay errors */
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_reverse (-1));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	mls_errno = MLS_OK;
+	ASSERT_EQ (0, s_pad_left (-1, 3, '*'));
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
 	PASS ();
 }
 
@@ -149,6 +189,7 @@ SUITE (mls_extra_suite)
 	RUN_TEST (test_s_pad);
 	RUN_TEST (test_s_classification);
 	RUN_TEST (test_s_secure_cmp);
+	RUN_TEST (test_extra_zero);
 }
 
 GREATEST_MAIN_DEFS ();

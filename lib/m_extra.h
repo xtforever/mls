@@ -4,6 +4,10 @@
 #include "m_tool.h"
 #include "mls.h"
 
+/* Same handle contract as m_tool.h: 0 == empty string (read-only functions
+ * treat it as "", mutating/creating functions allocate a new handle and return
+ * it), negative handles are errors (mls_errno = MLS_EINVAL). */
+
 /* Case-insensitive comparison */
 int s_casecmp (int a, int b);
 int s_ncasecmp (int a, int b, int n);

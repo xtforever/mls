@@ -6,10 +6,11 @@ concatenations with two known transformations, nothing is duplicated or
 hand-edited:
 
   1. Drop internal `#include "..."` lines (system `<...>` includes stay).
-  2. mls_ext.h's trailing `MLS_DEBUG` macro block is emitted between the two
-     implementation halves, so mls_base.c/mls_ext.c keep using plain names
-     (m_alloc, m_init, ...) while tool/table/extra/... and user code still get
-     the line-tracking macros -- identical to the multi-file build.
+  2. The trailing `MLS_DEBUG` macro blocks from mls_base.h and mls_ext.h are
+     emitted between the two implementation halves, so mls_base.c/mls_ext.c
+     keep using plain names (m_alloc, m_init, ...) while tool/table/extra/...
+     and user code still get the line-tracking macros -- identical to the
+     multi-file build.
 
 stb-style usage (define the implementation macro in exactly ONE .c file):
 
@@ -60,13 +61,13 @@ def strip_disable_define(lines):
             and ln.strip() != DISABLE_COMMENT]
 
 
-def split_debug_epilogue(lines):
-    """mls_ext.h: the trailing MLS_DEBUG macro block is stripped here and re-emitted
-    between the two implementation halves (see build())."""
+def split_debug_epilogue(lines, name):
+    """mls_base.h/mls_ext.h: the trailing MLS_DEBUG macro block is stripped here
+    and re-emitted between the two implementation halves (see build())."""
     for i in range(len(lines) - 1, -1, -1):
         if lines[i].strip() == DEBUG_MACRO_IF:
             return lines[:i], lines[i:]
-    raise SystemExit("mls_ext.h: debug macro block not found")
+    raise SystemExit(name + ": debug macro block not found")
 
 
 def header_banner(title, impl, config=None):
@@ -126,8 +127,9 @@ def build(title, headers, group_b, impl=None, guard=None, defines=(),
     epilogue = []
     for h in headers:
         lines = strip_internal_includes(read(h))
-        if h == "mls_ext.h":
-            lines, epilogue = split_debug_epilogue(lines)
+        if h in ("mls_base.h", "mls_ext.h"):
+            lines, ep = split_debug_epilogue(lines, h)
+            epilogue += ep
         out += lines + [""]
 
     out += ["#endif /* " + guard + " */", ""]
@@ -136,7 +138,7 @@ def build(title, headers, group_b, impl=None, guard=None, defines=(),
     emit_sources(out, GROUP_A)
     out += ["#endif /* " + impl + " */", ""]
 
-    out += ["/* MLS_DEBUG line-tracking macros (from mls_ext.h); empty in release */", ""]
+    out += ["/* MLS_DEBUG line-tracking macros (from mls_base.h/mls_ext.h); empty in release */", ""]
     out += epilogue + [""]
 
     out += ["#ifdef " + impl, ""]

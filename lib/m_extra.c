@@ -11,13 +11,11 @@
  */
 int s_casecmp (int a, int b)
 {
-	if (a <= 0 && b <= 0)
+	if (a < 0 || b < 0) {
+		mls_errno = MLS_EINVAL;
 		return 0;
-	if (a <= 0)
-		return -1;
-	if (b <= 0)
-		return 1;
-
+	}
+	/* 0 is the empty string (len 0, m_buf only read when min_len > 0). */
 	int len1 = s_strlen (a);
 	int len2 = s_strlen (b);
 	int min_len = len1 < len2 ? len1 : len2;
@@ -43,15 +41,13 @@ int s_casecmp (int a, int b)
  */
 int s_ncasecmp (int a, int b, int n)
 {
+	if (a < 0 || b < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (n <= 0)
 		return 0;
-	if (a <= 0 && b <= 0)
-		return 0;
-	if (a <= 0)
-		return -1;
-	if (b <= 0)
-		return 1;
-
+	/* 0 is the empty string (len 0, m_buf only read when min_len > 0). */
 	int len1 = s_strlen (a);
 	int len2 = s_strlen (b);
 	int min_len = len1 < len2 ? len1 : len2;
@@ -76,10 +72,15 @@ int s_ncasecmp (int a, int b, int n)
  * Converts a string to a long integer.
  *
  * @param h The string handle.
- * @return The long value of the string, or 0 if string is empty or invalid.
+ * @return The long value of the string, or 0 if empty (handle 0 = "") or error
+ * (<0 sets mls_errno).
  */
 long s_to_long (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (s_isempty (h))
 		return 0;
 	return atol (m_str (h));
@@ -95,6 +96,10 @@ long s_to_long (int h)
  */
 int s_trim_left_c (int h, const char *chars)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		return s_new ();
 	if (chars == NULL || *chars == 0)
@@ -120,6 +125,10 @@ int s_trim_left_c (int h, const char *chars)
  */
 int s_trim_right_c (int h, const char *chars)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (h == 0)
 		return s_new ();
 	if (chars == NULL || *chars == 0)
@@ -143,6 +152,12 @@ int s_trim_right_c (int h, const char *chars)
  */
 int s_reverse (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
+	if (h == 0)
+		return s_new ();
 	if (s_isempty (h))
 		return h;
 	char *s = (char *)m_buf (h);
@@ -165,6 +180,10 @@ int s_reverse (int h)
  */
 int s_pad_left (int h, int width, char pad)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	int len = h ? s_strlen (h) : 0;
 	if (len >= width)
 		return h ? s_clone (h) : s_new ();
@@ -191,6 +210,10 @@ int s_pad_left (int h, int width, char pad)
  */
 int s_pad_right (int h, int width, char pad)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	int len = h ? s_strlen (h) : 0;
 	if (len >= width)
 		return h ? s_clone (h) : s_new ();
@@ -213,6 +236,10 @@ int s_pad_right (int h, int width, char pad)
  */
 int s_is_numeric (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (s_isempty (h))
 		return 0;
 	const unsigned char *s = (const unsigned char *)m_buf (h);
@@ -232,6 +259,10 @@ int s_is_numeric (int h)
  */
 int s_is_alpha (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (s_isempty (h))
 		return 0;
 	const unsigned char *s = (const unsigned char *)m_buf (h);
@@ -251,6 +282,10 @@ int s_is_alpha (int h)
  */
 int s_base64_decode (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	if (s_isempty (h))
 		return s_new ();
 
@@ -299,9 +334,11 @@ int s_base64_decode (int h)
  */
 int s_secure_cmp (int a, int b)
 {
-	if (a == 0 || b == 0)
-		return (a != b);
-
+	if (a < 0 || b < 0) {
+		mls_errno = MLS_EINVAL;
+		return 1;
+	}
+	/* handle 0 is the empty string; m_str(0) == "" and s_strlen(0) == 0 */
 	const unsigned char *s1 = (const unsigned char *)m_str (a);
 	const unsigned char *s2 = (const unsigned char *)m_str (b);
 	size_t len1 = s_strlen (a);

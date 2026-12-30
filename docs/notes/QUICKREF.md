@@ -133,6 +133,23 @@ void m_stats_print(FILE *fp);            // one-line summary
 
 MLS strings are handles with width 1.
 
+### Handle 0 = empty string (`s_*` only)
+
+In the string API (`m_tool.h` + `m_extra.h`), handle `0` means the empty
+string `""`:
+
+- **Read-only functions** (`s_strlen`, `s_cmp`, `s_find`, `s_has_prefix`, …)
+  treat `0` as `""`, never allocate and never write.
+- **Mutating/creating functions** (`s_app`, `s_cat`, `s_printf`, `s_trim`,
+  `s_clone`, `s_slice`, …) allocate a fresh handle on `0` and return it:
+  `h = s_app(h, "x", NULL);` — always use the return value.
+- **`h < 0` is an error**: sets `mls_errno = MLS_EINVAL` (handle-returning
+  functions return `0`, lookups `-1`, comparisons `0`).
+- **`h > 0` invalid/freed** still triggers the loud slot/UAF check.
+- Exceptions: `s_clear(0)` is a no-op, `s_readln(0, fp)` returns `EOF`.
+- Generic `m_*` functions stay strict: `m_buf(0) == NULL`, `m_str(0) == ""`,
+  `m_slice(..., 0, ...) == 0`.
+
 ### Core String Functions
 
 | Function | Description |
