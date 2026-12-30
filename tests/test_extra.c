@@ -169,13 +169,37 @@ TEST test_extra_zero (void)
 	ASSERT (h > 0 && s_strlen (h) == 0);
 	s_free (h);
 
-	/* negative handles stay errors */
+	/* negative handles set errno and return an empty string handle */
 	mls_errno = MLS_OK;
-	ASSERT_EQ (0, s_reverse (-1));
+	h = s_reverse (-1);
+	ASSERT (h > 0 && s_strlen (h) == 0);
 	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
 	mls_errno = MLS_OK;
-	ASSERT_EQ (0, s_pad_left (-1, 3, '*'));
+	h = s_pad_left (-1, 3, '*');
+	ASSERT (h > 0 && s_strlen (h) == 0);
 	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
+	mls_errno = MLS_OK;
+	h = s_pad_right (-1, 3, '*');
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
+	mls_errno = MLS_OK;
+	h = s_trim_left_c (-1, NULL);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
+	mls_errno = MLS_OK;
+	h = s_trim_right_c (-1, NULL);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
+	mls_errno = MLS_OK;
+	h = s_base64_decode (-1);
+	ASSERT (h > 0 && s_strlen (h) == 0);
+	ASSERT_EQ (MLS_EINVAL, mls_errno);
+	s_free (h);
 	PASS ();
 }
 

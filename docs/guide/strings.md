@@ -16,7 +16,8 @@ s = s_trim(s);                 // same pattern for in-place mutators
 ```
 
 Always use the return value for mutators. Negative handles (`-1`, …) are
-errors and set `mls_errno`. Invalid/freed positive handles still fail loudly.
+errors and set `mls_errno`; handle-returning functions still yield a valid
+empty string handle. Invalid/freed positive handles still fail loudly.
 Generic `m_*` functions are unchanged (`m_buf(0) == NULL`).
 
 ## 1. Creating a String

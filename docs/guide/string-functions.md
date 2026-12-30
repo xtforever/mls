@@ -9,7 +9,9 @@ For all `s_*` functions in `m_tool.h` and `m_extra.h`:
 - `h == 0` means the empty string `""`. Read-only functions behave as if given
   `""` (no allocation, no writes). Mutating/creating functions allocate a new
   handle and return it: `h = s_app(h, ...)`, `h = s_trim(h)`.
-- `h < 0` is an error and sets `mls_errno = MLS_EINVAL`.
+- `h < 0` is an error and sets `mls_errno = MLS_EINVAL`; functions returning a
+  string handle still return a valid empty string handle (reusing/clearing
+  `dest` when valid).
 - `h > 0` invalid/freed handles remain loud (slot/UAF check).
 - Exceptions without a handle result: `s_clear(0)` is a no-op and
   `s_readln(0, fp)` returns `EOF`.

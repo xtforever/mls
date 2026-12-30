@@ -151,6 +151,16 @@ int s_new (void) { return m_alloc (16, 1, MFREE); }
  */
 void s_free (int h) { m_free (h); }
 
+/* Empty-string result for error paths: clear a valid dest or allocate one. */
+static int s_empty_dest (int dest)
+{
+	if (dest > 0) {
+		m_clear (dest);
+		return dest;
+	}
+	return s_new ();
+}
+
 /**
  * Calculates the length of a string stored in an m-array.
  *
@@ -182,10 +192,12 @@ int s_app1 (int m, char *s)
 {
 	if (m < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (m == 0)
 		m = s_new ();
+	if (s == NULL)
+		return m;
 	int p = s_strlen (m);
 	m_write (m, p, s, strlen (s) + 1);
 	return m;
@@ -216,7 +228,7 @@ int s_app (int m, ...)
 	va_list ap;
 	if (m < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (m == 0)
 		m = s_new ();
@@ -240,16 +252,20 @@ int vas_printf (int m, int p, const char *format, va_list ap)
 {
 	int len;
 	va_list copy1;
+	if (format == NULL) {
+		mls_errno = MLS_EINVAL;
+		return s_empty_dest (m);
+	}
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_new ();
+	}
 	va_copy (copy1, ap);
 	len = vsnprintf (0, 0, format, copy1);
 	va_end (copy1);
 	len++;
 
 	// create a buffer
-	if (m < 0) {
-		mls_errno = MLS_EINVAL;
-		return 0;
-	}
 	if (m == 0) {
 		m = m_alloc (len, 1, MFREE);
 		p = 0;
@@ -307,7 +323,7 @@ int s_clone (int h)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		return s_new ();
@@ -336,10 +352,12 @@ int s_resize (int h, int len)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
-	if (len < 0)
-		return h;
+	if (len < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_empty_dest (h);
+	}
 	if (h == 0)
 		h = s_new ();
 	m_setlen (h, len + 1);
@@ -429,6 +447,10 @@ int s_from_long (long val)
  */
 uint32_t s_hash (int h)
 {
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	const char *s = m_str (h);
 	uint32_t hash = 5381;
 	int c;
@@ -617,7 +639,7 @@ int s_cat (int h, const char *src)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		h = s_new ();
@@ -638,7 +660,7 @@ int s_mcat (int h, int src)
 {
 	if (h < 0 || src < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_empty_dest (h);
 	}
 	if (h == 0)
 		h = s_new ();
@@ -660,7 +682,7 @@ int s_ncat (int h, const char *src, int n)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		h = s_new ();
@@ -683,6 +705,14 @@ int s_ncat (int h, const char *src, int n)
  */
 int s_sub (int h, int pos, int len)
 {
+	if (h < 0 || pos < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_new ();
+	}
+	if (len == 0)
+		return s_new ();
+	if (len < 0)
+		return s_slice (0, 0, h, pos, -1);
 	return s_slice (0, 0, h, pos, pos + len - 1);
 }
 
@@ -693,7 +723,16 @@ int s_sub (int h, int pos, int len)
  * @param n Number of characters to return.
  * @return The handle of the new string buffer.
  */
-int s_left (int h, int n) { return s_sub (h, 0, n); }
+int s_left (int h, int n)
+{
+	if (h < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_new ();
+	}
+	if (n <= 0)
+		return s_new ();
+	return s_sub (h, 0, n);
+}
 
 /**
  * Returns the rightmost n characters of a string buffer as a new string buffer.
@@ -706,7 +745,7 @@ int s_right (int h, int n)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0 || n <= 0)
 		return s_new ();
@@ -728,7 +767,7 @@ int s_replace_c (int h, const char *old, const char *replacement)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0 || old == NULL || *old == 0)
 		return s_clone (h);
@@ -763,7 +802,7 @@ int s_trim_c (int h, const char *chars)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		return s_new ();
@@ -791,6 +830,10 @@ int s_trim_c (int h, const char *chars)
  */
 int s_lastchar (int m)
 {
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	int len = m_len (m);
 	if (len == 0)
 		return 0;
@@ -823,6 +866,10 @@ int s_copy (int m, int first_char, int last_char)
  */
 int s_index (int buf, int p, int ch)
 {
+	if (buf < 0 || p < 0) {
+		mls_errno = MLS_EINVAL;
+		return -1;
+	}
 	unsigned char *d;
 	while (p < m_len (buf)) {
 		d = mls (buf, p);
@@ -850,6 +897,10 @@ int s_split (int m, const char *s, int c, int remove_wspace)
 
 	if (s == NULL)
 		s = "";
+	if (m < 0) {
+		mls_errno = MLS_EINVAL;
+		m = 0;
+	}
 	if (m)
 		m_free_strings (m, 1);
 	else
@@ -898,13 +949,11 @@ int s_split (int m, const char *s, int c, int remove_wspace)
  */
 int s_slice (int dest, int offs, int m, int a, int b)
 {
-	if (dest < 0 || m < 0) {
+	if (dest < 0 || m < 0 || offs < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_empty_dest (dest);
 	}
 	if (m == 0) {
-		if (offs < 0)
-			ERR ("Invalid slice offset: %d", offs);
 		if (offs == 0) {
 			if (dest > 0) {
 				m_clear (dest);
@@ -970,6 +1019,10 @@ int s_strstr (int m, int offs, int pattern)
  */
 int s_replace (int dest, int src, int pattern, int replace, int count)
 {
+	if (dest < 0 || src < 0 || pattern < 0 || replace < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_empty_dest (dest);
+	}
 	if (dest == 0)
 		dest = s_new ();
 	else
@@ -987,7 +1040,7 @@ int s_replace (int dest, int src, int pattern, int replace, int count)
 		m_slice (dest, m_len (dest), src, offs, pos - 1);
 		m_slice (dest, m_len (dest), replace, 0, replace_last);
 		offs = pos + pattern_len;
-		if (--count == 0)
+		if (count > 0 && --count == 0)
 			break;
 	}
 	m_slice (dest, m_len (dest), src, offs, -1);
@@ -1094,7 +1147,7 @@ int s_trim (int m)
 {
 	if (m < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (m == 0)
 		return s_new ();
@@ -1123,7 +1176,7 @@ int s_lower (int m)
 {
 	if (m < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (m == 0)
 		return s_new ();
@@ -1145,7 +1198,7 @@ int s_upper (int m)
 {
 	if (m < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (m == 0)
 		return s_new ();
@@ -1167,10 +1220,25 @@ int s_upper (int m)
  */
 int s_msplit (int dest, int src, int pattern)
 {
+	if (dest < 0 || src < 0 || pattern < 0) {
+		mls_errno = MLS_EINVAL;
+		if (dest > 0) {
+			m_clear (dest);
+			m_puti (dest, s_new ());
+			return dest;
+		}
+		dest = m_alloc (10, sizeof (int), MFREE_EACH);
+		m_puti (dest, s_new ());
+		return dest;
+	}
 	if (dest == 0)
 		dest = m_alloc (10, sizeof (int), MFREE_EACH);
 	else
 		m_clear (dest);
+	if (s_isempty (pattern)) {
+		m_puti (dest, s_new ());
+		return dest;
+	}
 	int offs = 0;
 	int plen = s_strlen (pattern);
 	for (;;) {
@@ -1236,7 +1304,7 @@ int s_implode_q (int dest, int srcs, int seperator, char quote)
 {
 	if (dest < 0 || srcs < 0 || seperator < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_empty_dest (dest);
 	}
 	if (dest == 0)
 		dest = s_new ();
@@ -1287,12 +1355,13 @@ int s_strcpy_c (int out, const char *s)
 {
 	if (out < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (out == 0)
 		out = s_new ();
 	m_clear (out);
-	s_app1 (out, (char *)s);
+	if (s != NULL)
+		s_app1 (out, (char *)s);
 	return out;
 }
 
@@ -1591,9 +1660,17 @@ int s_strcmp_c (int mstr, const char *s)
  */
 int m_strncpy (int dst, int src, int max)
 {
+	if (dst < 0 || src < 0 || max < 0) {
+		mls_errno = MLS_EINVAL;
+		return s_empty_dest (dst);
+	}
+	if (src == 0 || max == 0)
+		return s_empty_dest (dst);
 	int len = m_len (src);
 	if (len > max)
 		len = max;
+	if (len <= 0)
+		return s_empty_dest (dst);
 	dst = s_slice (dst, 0, src, 0, len - 1);
 	return dst;
 }
@@ -1730,6 +1807,10 @@ int s_readln (int buf, FILE *fp)
  */
 int s_read_fields (int dest, FILE *fp, const char *sep, int strip)
 {
+	if (dest < 0) {
+		mls_errno = MLS_EINVAL;
+		dest = 0;
+	}
 	if (dest) { /* free previous field handles, then clear */
 		int p, *d;
 		m_foreach (dest, p, d) m_free (*d);
@@ -2104,6 +2185,10 @@ int cmp_mstr_cstr_fast (const void *key, const void *b)
 
 int s_regex (int res, char *regex, int buf)
 {
+	if (buf < 0 || regex == NULL) {
+		mls_errno = MLS_EINVAL;
+		return 0;
+	}
 	m_regex (res, regex, m_str (buf));
 	return (int)m_len (res);
 }

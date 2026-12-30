@@ -171,7 +171,8 @@ mehr; `m_var.h` liefert `vs_string` (Interpolation) — siehe
 In der `s_*`-String-API bedeutet Handle `0` den leeren String `""`. Lesende
 Funktionen behandeln `0` wie `""`; Mutierer allokieren bei `0` neu und geben
 das Handle zurück (`h = s_app(h, "x", NULL)`). Negative Handles sind Fehler
-(`mls_errno`); generisches `m_*` bleibt strikt (`m_buf(0) == NULL`).
+(`mls_errno`) und liefern trotzdem ein leeres String-Handle; generisches `m_*`
+bleibt strikt (`m_buf(0) == NULL`).
 
 ## Fehlerbehandlung in einem Satz
 

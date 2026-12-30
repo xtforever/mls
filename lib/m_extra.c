@@ -98,7 +98,7 @@ int s_trim_left_c (int h, const char *chars)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		return s_new ();
@@ -127,7 +127,7 @@ int s_trim_right_c (int h, const char *chars)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		return s_new ();
@@ -154,7 +154,7 @@ int s_reverse (int h)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (h == 0)
 		return s_new ();
@@ -182,7 +182,7 @@ int s_pad_left (int h, int width, char pad)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	int len = h ? s_strlen (h) : 0;
 	if (len >= width)
@@ -212,7 +212,7 @@ int s_pad_right (int h, int width, char pad)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	int len = h ? s_strlen (h) : 0;
 	if (len >= width)
@@ -284,7 +284,7 @@ int s_base64_decode (int h)
 {
 	if (h < 0) {
 		mls_errno = MLS_EINVAL;
-		return 0;
+		return s_new ();
 	}
 	if (s_isempty (h))
 		return s_new ();

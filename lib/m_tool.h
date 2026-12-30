@@ -18,8 +18,9 @@
  *           functions (B) allocate a fresh handle when h/dest == 0 and return
  *           it, so the caller must use the return value:  h = s_app(h, ...).
  *   h <  0  is an error: sets mls_errno = MLS_EINVAL. Functions returning a
- *           handle return 0, predicates return 0/1 as documented, comparisons
- *           return 0, index lookups return -1.
+ *           string handle still return a valid empty string handle (reusing
+ *           and clearing dest if valid); predicates return 0/1 as documented,
+ *           comparisons return 0, index lookups return -1.
  *   h >  0  invalid/freed handles remain loud (slot/UAF check as before).
  *
  * Exceptions without a handle return value:
